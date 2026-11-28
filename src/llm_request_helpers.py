@@ -114,6 +114,11 @@ def request_json_response(
     return response, _decode_response(response)
 
 
+def is_deepseek_endpoint(url: str) -> bool:
+    """Return whether ``url`` targets DeepSeek's API."""
+    return "deepseek.com" in url.lower()
+
+
 def extract_message_text(response: JsonObject, *fields: str) -> str:
     """Extract the first populated text field from the first chat choice."""
     choices = response.get("choices")
@@ -128,6 +133,40 @@ def extract_message_text(response: JsonObject, *fields: str) -> str:
                 raise TypeError(f"LLM message field {field!r} must be text")
             return value
     return ""
+
+
+def extract_message_and_reasoning(response: JsonObject) -> tuple[str, str]:
+    """Extract ``(content, reasoning)`` from a chat completion response.
+
+    Supports both DeepSeek's native ``reasoning_content`` field and inline
+    ``<think>...</think>`` tags inside ``content``.
+    """
+    choices = response.get("choices")
+    if not is_object_list(choices) or not choices:
+        raise ValueError("LLM response has no choices")
+    choice = require_object_map(choices[0], source="LLM choice")
+    message = require_object_map(choice.get("message"), source="LLM message")
+
+    raw_content = message.get("content")
+    if raw_content is None:
+        content = ""
+    elif isinstance(raw_content, str):
+        content = raw_content
+    else:
+        raise TypeError("LLM message field 'content' must be text")
+
+    raw_reasoning = message.get("reasoning_content")
+    if raw_reasoning is None:
+        reasoning = ""
+    elif isinstance(raw_reasoning, str):
+        reasoning = raw_reasoning
+    else:
+        raise TypeError("LLM message field 'reasoning_content' must be text")
+
+    if not reasoning and "<think>" in content:
+        return parse_reasoning_response(content)
+
+    return content.strip(), reasoning.strip()
 
 
 def extract_completion_text(response: JsonObject) -> str:
@@ -160,9 +199,8 @@ def build_json_messages(
     """Build the system and user messages used for structured output."""
     if not system_prompt and schema is not None:
         system_prompt = (
-            "Extract the information.\n"
-            f"            follow the schema: {schema.model_json_schema()}\n"
-            "            "
+            "Extract the information and respond ONLY with a valid JSON object.\n"
+            f"Follow this JSON schema: {schema.model_json_schema()}"
         )
 
     if system_prompt is None:
@@ -171,6 +209,11 @@ def build_json_messages(
             "Extract the required information from the user's input and respond "
             "ONLY with a valid, minified JSON object. Do not include any "
             "explanations or extra text. "
+        )
+    elif "json" not in system_prompt.lower() and "json" not in prompt.lower():
+        system_prompt = (
+            f"{system_prompt.rstrip()}\n"
+            "Respond ONLY with a valid JSON object."
         )
 
     return [
@@ -196,9 +239,10 @@ def append_reasoning_message(
 def build_response_format(
     schema: BaseModel | None = None,
     strict: bool = False,
+    json_object_only: bool = False,
 ) -> JsonObject:
     """Build the provider-specific structured-output descriptor."""
-    if schema is None:
+    if schema is None or json_object_only:
         return {"type": "json_object"}
 
     schema_value: object = schema.model_json_schema()

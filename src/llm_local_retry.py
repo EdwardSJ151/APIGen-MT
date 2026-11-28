@@ -10,14 +10,14 @@ import requests
 
 if __package__:
     from .llm_request_helpers import (
-        extract_message_text,
+        extract_message_and_reasoning,
         normalize_timeout,
         request_json_response,
         retry_delay,
     )
 else:
     from llm_request_helpers import (
-        extract_message_text,
+        extract_message_and_reasoning,
         normalize_timeout,
         request_json_response,
         retry_delay,
@@ -35,13 +35,13 @@ def _integer_option(
     return value
 
 
-def request_chat_with_retries(
+def request_chat_message_with_retries(
     url: str,
     headers: dict[str, str],
     messages: list[dict[str, str]],
     options: dict[str, object],
-) -> str:
-    """Request a chat response with the established retry behavior."""
+) -> tuple[str, str]:
+    """Request a chat response and return ``(content, reasoning)`` with retries."""
     max_retries = _integer_option(options, "max_retries", 3)
     request_timeout = normalize_timeout(options.get("timeout", 900))
     api_options = {
@@ -53,7 +53,8 @@ def request_chat_with_retries(
     rate_limit_retries = 0
     server_error_retries = 0
     attempt = 0
-    response_text = ""
+    content = ""
+    reasoning = ""
 
     while attempt < max_retries:
         try:
@@ -94,11 +95,9 @@ def request_chat_with_retries(
                     continue
                 raise RuntimeError(f"Unexpected response from API: {response_object}")
 
-            response_text = extract_message_text(
-                response_object, "content", "reasoning_content"
-            )
-            if response_text.strip() or attempt >= max_retries - 1:
-                if not response_text.strip():
+            content, reasoning = extract_message_and_reasoning(response_object)
+            if content.strip() or reasoning.strip() or attempt >= max_retries - 1:
+                if not content.strip() and not reasoning.strip():
                     print(
                         f"[LLMClient] Empty response after {attempt + 1} "
                         + "attempts, proceeding with empty string"
@@ -143,4 +142,17 @@ def request_chat_with_retries(
         time.sleep(delay)
         attempt += 1
 
-    return response_text
+    return content, reasoning
+
+
+def request_chat_with_retries(
+    url: str,
+    headers: dict[str, str],
+    messages: list[dict[str, str]],
+    options: dict[str, object],
+) -> str:
+    """Request a chat response with the established retry behavior."""
+    content, reasoning = request_chat_message_with_retries(
+        url, headers, messages, options
+    )
+    return content or reasoning

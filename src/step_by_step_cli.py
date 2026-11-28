@@ -14,18 +14,22 @@ def run_cli() -> None:
     """Run the original single-datapoint command-line entry point."""
     _ = load_dotenv()
 
-    api_key = os.getenv("OPENAI_API_KEY")
-    api_base = os.getenv("OPENAI_API_BASE")
+    api_key = os.getenv("DEEPSEEK_API_KEY") or os.getenv("OPENAI_API_KEY")
+    api_base = (
+        os.getenv("DEEPSEEK_API_BASE")
+        or os.getenv("OPENAI_API_BASE")
+        or ("https://api.deepseek.com/v1" if os.getenv("DEEPSEEK_API_KEY") else None)
+    )
 
     if not api_key or not api_base:
-        print("ERROR: OPENAI_API_KEY or OPENAI_API_BASE not set")
+        print("ERROR: Set DEEPSEEK_API_KEY (or OPENAI_API_KEY and OPENAI_API_BASE)")
         sys.exit(1)
 
     llm_client = LocalOpenAILLMClient(
         url=api_base,
         api_key=api_key,
-        api_model="z-ai/glm-5.1",
-        hf_tokenizer_id=None
+        api_model=os.getenv("DEEPSEEK_MODEL", "deepseek-flash"),
+        hf_tokenizer_id=None,
     )
 
     tool_pool_path = str(Path("~/data/APIGen-MT/magnet_tool_extraction/bfcl_v3_tools_with_outputs.jsonl").expanduser())

@@ -64,7 +64,8 @@ class Arguments(argparse.Namespace):
     tool_pool: str = ""
     invocation_examples: str = ""
     category: str | None = None
-    model: str = "minimax/minimax-m2.7"
+    model: str = "deepseek-flash"
+    thinking: bool = False
     judge_model: str | None = None
     judge_api_base: str | None = None
     judge_api_key: str | None = None
@@ -179,8 +180,14 @@ def parse_args() -> Arguments:
     _ = parser.add_argument(
         "--model",
         "-m",
-        default="minimax/minimax-m2.7",
-        help="Model to use for generation (default: minimax/minimax-m2.7)",
+        default="deepseek-flash",
+        help="Model to use for generation (default: deepseek-flash)",
+    )
+    _ = parser.add_argument(
+        "--thinking",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Enable DeepSeek thinking mode (default: False)",
     )
     _ = parser.add_argument(
         "--judge-model",
@@ -190,12 +197,12 @@ def parse_args() -> Arguments:
     _ = parser.add_argument(
         "--judge-api-base",
         default=None,
-        help="Judge API URL; defaults to OPENAI_API_BASE",
+        help="Judge API URL; defaults to DEEPSEEK_API_BASE / OPENAI_API_BASE",
     )
     _ = parser.add_argument(
         "--judge-api-key",
         default=None,
-        help="Judge API key; defaults to OPENAI_API_KEY",
+        help="Judge API key; defaults to DEEPSEEK_API_KEY / OPENAI_API_KEY",
     )
     _ = parser.add_argument(
         "--verify-trajectory",
@@ -464,10 +471,14 @@ def main() -> None:
     print(f"Model: {args.model}")
     print("=" * 70)
 
-    api_key = os.getenv("OPENAI_API_KEY")
-    api_base = os.getenv("OPENAI_API_BASE")
+    api_key = os.getenv("DEEPSEEK_API_KEY") or os.getenv("OPENAI_API_KEY")
+    api_base = (
+        os.getenv("DEEPSEEK_API_BASE")
+        or os.getenv("OPENAI_API_BASE")
+        or ("https://api.deepseek.com/v1" if os.getenv("DEEPSEEK_API_KEY") else None)
+    )
     if not api_key or not api_base:
-        print("ERROR: OPENAI_API_KEY or OPENAI_API_BASE not set")
+        print("ERROR: Set DEEPSEEK_API_KEY (or OPENAI_API_KEY and OPENAI_API_BASE)")
         raise SystemExit(1)
 
     llm_client = LocalOpenAILLMClient(
@@ -475,6 +486,7 @@ def main() -> None:
         api_key=api_key,
         api_model=args.model,
         hf_tokenizer_id=None,
+        enable_thinking=args.thinking,
     )
     print("\nLoading tools...")
     tools_by_category = load_tool_categories(tool_pool_path)
@@ -506,6 +518,7 @@ def main() -> None:
             api_key=args.judge_api_key or api_key,
             api_model=args.judge_model,
             hf_tokenizer_id=None,
+            enable_thinking=args.thinking,
         )
 
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
