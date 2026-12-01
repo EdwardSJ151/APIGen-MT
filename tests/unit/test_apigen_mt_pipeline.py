@@ -85,7 +85,10 @@ class Teacher:
 
 @pytest.fixture
 def world():
-    return load_worlds(ROOT / "examples" / "commerce-pilot.json")[0]
+    try:
+        return load_worlds(ROOT / "examples" / "commerce-pilot.json")[0]
+    except (FileNotFoundError, ModuleNotFoundError):
+        pytest.skip("commerce_v1 environment not present on this multistep-tool branch")
 
 
 def context(world, kind="policy"):
@@ -228,3 +231,108 @@ def test_ngrok_client_preserves_native_calls_across_gateway_retry(monkeypatch):
     assert kwargs["json"]["reasoning_effort"] == "none"
     assert kwargs["allow_redirects"] is False
     assert chat.tokens["total_tokens"] == 10
+
+
+def test_build_teacher_uses_deepseek_flash_by_default(monkeypatch):
+    from apigen_mt_cli import build_teacher
+
+    monkeypatch.delenv("STRATA_API_KEY", raising=False)
+    monkeypatch.delenv("STRATA_CHAT_URL", raising=False)
+    monkeypatch.delenv("DEEPSEEK_CHAT_URL", raising=False)
+    monkeypatch.delenv("DEEPSEEK_API_BASE", raising=False)
+    monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+
+    teacher = build_teacher()
+    assert teacher.url == "https://api.deepseek.com/v1/chat/completions"
+    assert teacher.model == "deepseek-flash"
+    assert teacher.strata is False
+    assert teacher.headers["Authorization"] == "Bearer sk-test"
+    assert "ngrok-skip-browser-warning" not in teacher.headers
+
+    override = build_teacher("deepseek-chat")
+    assert override.model == "deepseek-chat"
+
+
+def test_request_data_strips_markdown_json_fences():
+    from apigen_mt_blueprints import Verdict, request_data
+
+    def fenced_chat(_messages, **_options):
+        return {"content": '```json\n{"passed": true, "reason": "ok"}\n```'}
+
+    verdict = request_data(fenced_chat, "Check", {"x": 1}, Verdict)
+    assert verdict.passed is True
+    assert verdict.reason == "ok"
+
+
+def test_plaid_manifest_tool_subset_and_seed_examples():
+    from apigen_mt_blueprints import World
+
+    manifest = ROOT / "examples" / "plaid-pilot.json"
+    if not manifest.exists():
+        pytest.skip("plaid-pilot.json not generated")
+    plaid_world = load_worlds(manifest)[0]
+    assert plaid_world.id == "plaid-skewed"
+    assert len(plaid_world.tools) == 12
+    assert len(plaid_world.tool_menu()) == 12
+    for example in plaid_world.examples:
+        verified = execute_reference(plaid_world, Blueprint.model_validate(example["task"]))
+        assert verified is not None
+
+    with pytest.raises(ValueError, match="Unknown tools in tool_subset"):
+        World(
+            id="bad-subset",
+            family="plaid",
+            seed=1,
+            env=plaid_world.env.clone(),
+            policies=plaid_world.policies,
+            task_rules=plaid_world.task_rules,
+            records=plaid_world.records,
+            personas=plaid_world.personas,
+            edges=[],
+            examples=[],
+            kinds=["single_call"],
+            tool_subset=["nonexistent_tool"],
+        )
+
+
+def test_choose_user_normalizes_newlines_and_supports_parallel():
+    from apigen_mt_rollouts import choose_user
+
+    task = Blueprint.model_validate(TASK)
+
+    def chat(messages, **_options):
+        if messages[0]["content"].startswith("Simulate"):
+            return {"content": "Hello!\nCan you check my balance?\nThanks."}
+        return {"content": "<score>9</score>"}
+
+    chosen = choose_user(chat, task, {"persona": "dev", "kind": "single_call"}, [], bon=2, parallel=True)
+    assert chosen == "Hello! Can you check my balance? Thanks."
+
+
+def test_compact_tool_descriptions_reduces_schema_size():
+    manifest = ROOT / "examples" / "plaid-pilot.json"
+    if not manifest.exists():
+        pytest.skip("plaid-pilot.json not generated")
+    compact_world = load_worlds(manifest)[0]
+    assert compact_world.compact_tool_descriptions is True
+    compact_size = len(json.dumps(compact_world.tool_menu()))
+    compact_world.compact_tool_descriptions = False
+    full_size = len(json.dumps(compact_world.tool_menu()))
+    assert compact_size < full_size
+    assert len(compact_world.tool_menu()) == 12
+
+
+def test_repetitive_user_turn_guard():
+    from apigen_mt_rollouts import _is_repetitive_user_turn
+
+    dialogue = [
+        {"role": "user", "content": "Check the status of the First Gingham Credit Union item please."},
+        {"role": "assistant", "content": "It is in ITEM_LOGIN_REQUIRED state."},
+    ]
+    assert _is_repetitive_user_turn(
+        "Check the status of the First Gingham Credit Union item please.", dialogue
+    )
+    assert not _is_repetitive_user_turn(
+        "Okay, go ahead and remove the statements-only item instead.", dialogue
+    )

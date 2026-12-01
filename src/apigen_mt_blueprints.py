@@ -3,6 +3,7 @@
 import copy
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
@@ -56,6 +57,12 @@ def dump(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
 
 
+def _strip_json_fences(content):
+    text = content.strip()
+    match = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.S | re.I)
+    return match[1].strip() if match else text
+
+
 def request_data(chat, prompt, data, schema, tag=None):
     response = chat([{"role": "system", "content": prompt},
                      {"role": "user", "content": dump(data)}],
@@ -67,10 +74,25 @@ def request_data(chat, prompt, data, schema, tag=None):
         if not match or not match[1].strip():
             raise DataRejected(f"Expected a private assessment and <{tag}> payload")
         content = match[2]
+    content = _strip_json_fences(content)
     try:
         return schema.model_validate_json(content)
     except ValidationError as error:
         raise DataRejected(str(error)) from error
+
+
+def _compact_schema(node, max_desc=200):
+    if isinstance(node, dict):
+        out = {}
+        for k, v in node.items():
+            if k == "description" and isinstance(v, str) and len(v) > max_desc:
+                out[k] = v[: max_desc - 1].rstrip() + "…"
+            else:
+                out[k] = _compact_schema(v, max_desc)
+        return out
+    if isinstance(node, list):
+        return [_compact_schema(item, max_desc) for item in node]
+    return node
 
 
 @dataclass
@@ -88,10 +110,19 @@ class World:
     kinds: list[str]
     consent: list[dict] = field(default_factory=list)
     output_examples: dict = field(default_factory=dict)
+    tool_subset: list[str] | None = None
+    compact_tool_descriptions: bool = False
 
     def __post_init__(self):
         self.env.reset(self.seed, self.id)
-        self.tools = {tool["name"]: tool for tool in self.env.tool_specs()}
+        all_tools = {tool["name"]: tool for tool in self.env.tool_specs()}
+        if self.tool_subset is not None:
+            unknown = [name for name in self.tool_subset if name not in all_tools]
+            if unknown:
+                raise ValueError(f"Unknown tools in tool_subset for {self.id}: {unknown}")
+            self.tools = {name: all_tools[name] for name in self.tool_subset}
+        else:
+            self.tools = all_tools
         self.initial = self.env.state_snapshot()
         for source, target in self.edges:
             if source not in self.tools or target not in self.tools:
@@ -100,10 +131,13 @@ class World:
             raise ValueError(f"{self.id} needs records, personas, scenario kinds, and tools")
 
     def tool_menu(self):
-        return [
-            {"type": "function", "function": {k: t[k] for k in ("name", "description", "parameters")}}
-            for t in self.tools.values()
-        ]
+        menu = []
+        for t in self.tools.values():
+            fn = {k: t[k] for k in ("name", "description", "parameters")}
+            if self.compact_tool_descriptions:
+                fn = _compact_schema(fn, max_desc=180)
+            menu.append({"type": "function", "function": fn})
+        return menu
 
 
 def sample_context(world, rng, kind):
@@ -111,7 +145,12 @@ def sample_context(world, rng, kind):
     starts = names
     if kind == "policy":
         guarded = {rule["tool"] for rule in world.consent}
-        starts = [name for name in names if name in guarded] or names
+        writes = [name for name in names if world.tools[name]["class"] == "write"]
+        starts = [name for name in names if name in guarded] or writes or names
+    elif kind == "multi_step":
+        writes = [name for name in names if world.tools[name]["class"] == "write"]
+        write_predecessors = [a for a, b in world.edges if b in writes and a in world.tools]
+        starts = list(dict.fromkeys(writes + write_predecessors)) or names
     elif kind == "single_call":
         reads = [name for name in names if world.tools[name]["class"] == "read"]
         starts = ([name for name in reads
@@ -138,9 +177,11 @@ def sample_context(world, rng, kind):
     examples = list(world.examples)
     rng.shuffle(examples)
     examples.sort(key=lambda example: -len(set(selected) & set(example.get("tools", []))))
-    record = rng.choice(world.records)
+    record = world.records if len(world.records) <= 5 else rng.choice(world.records)
     return {
         "tools": [world.tools[name] for name in selected],
+        "write_tools": sorted(n for n, t in world.tools.items() if t.get("class") == "write"),
+        "read_tools": sorted(n for n, t in world.tools.items() if t.get("class") == "read"),
         "policies": world.policies,
         "sampled_policy_focus": rng.sample(world.policies, rng.randint(0, min(3, len(world.policies)))),
         "task_rules": world.task_rules,
@@ -185,6 +226,41 @@ def difference(initial, final):
             (key in initial) != (key in final)}
 
 
+def summarize_effects(effects, max_chars=8000):
+    """Produce a compact row-level diff for reviewer prompts (avoids sending full tables)."""
+    summary = {}
+    for key, change in effects.items():
+        before, after = change.get("before"), change.get("after")
+        if isinstance(before, list) and isinstance(after, list):
+            key_field = next(
+                (f for f in ("k", "id", "order_id", "item_id")
+                 if all(isinstance(r, dict) and f in r for r in before[:5] + after[:5])),
+                None,
+            )
+            if key_field:
+                b_map = {r[key_field]: r for r in before if isinstance(r, dict) and key_field in r}
+                a_map = {r[key_field]: r for r in after if isinstance(r, dict) and key_field in r}
+                added = [a_map[k] for k in sorted(a_map.keys() - b_map.keys())]
+                removed = [b_map[k] for k in sorted(b_map.keys() - a_map.keys())]
+                modified = [
+                    {"key": k, "before": b_map[k], "after": a_map[k]}
+                    for k in sorted(a_map.keys() & b_map.keys())
+                    if dump(b_map[k]) != dump(a_map[k])
+                ]
+                summary[key] = {
+                    "added_count": len(added),
+                    "added": added[:10],
+                    "removed_count": len(removed),
+                    "removed": removed[:10],
+                    "modified_count": len(modified),
+                    "modified": modified[:10],
+                }
+                continue
+        text = dump(change)
+        summary[key] = change if len(text) <= max_chars else {"truncated_diff_preview": text[:max_chars]}
+    return summary
+
+
 def check_policy(world, env, trace, messages=None):
     policy = env.check_policy([{k: call[k] for k in ("tool", "arguments", "result")} for call in trace])
     if policy.get("passed") is not True:
@@ -209,7 +285,11 @@ def execute_reference(world, task):
     trace = []
     for index, call in enumerate(task.a_gt, 1):
         if world.tools.get(call.tool, {}).get("class") != "write":
-            raise DataRejected(f"Reference action {index} must name a write operation")
+            allowed_writes = sorted(n for n, t in world.tools.items() if t.get("class") == "write")
+            raise DataRejected(
+                f"Reference action {index} ('{call.tool}') must name a write operation; "
+                f"move read tools to evidence. Allowed write tools: {allowed_writes}"
+            )
         try:
             arguments = resolve(call.arguments, [entry["result"] for entry in trace])
             result = copy.deepcopy(env.execute(call.tool, copy.deepcopy(arguments)))
@@ -240,10 +320,17 @@ def execute_reference(world, task):
         source = world.env if evidence.when == "initial" else env
         result = source.clone().execute(evidence.call.tool, evidence.call.arguments)
         try:
-            if dump(at_path(result, evidence.path)) != dump(evidence.equals):
-                raise DataRejected(f"Evidence mismatch for {evidence.call.tool}{evidence.path}")
+            actual_val = at_path(result, evidence.path)
+            if dump(actual_val) != dump(evidence.equals):
+                raise DataRejected(
+                    f"Evidence mismatch for {evidence.call.tool}{evidence.path}: "
+                    f"expected {dump(evidence.equals)}, got {dump(actual_val)[:400]}"
+                )
         except (KeyError, IndexError, TypeError, ValueError) as error:
-            raise DataRejected(f"Invalid evidence for {evidence.call.tool}: {error}") from error
+            raise DataRejected(
+                f"Invalid evidence for {evidence.call.tool}{evidence.path}: {error}. "
+                f"Actual tool output: {dump(result)[:500]}"
+            ) from error
         facts.append(evidence.model_dump())
     return {"effects": effects, "reference_trace": trace, "evidence": facts}
 
@@ -288,24 +375,34 @@ disagreement and give the writer a short actionable revision. Use the task and a
 effects to ground the feedback. Return only the summary."""
 
 
-def review_task(world, task, verified, context, chat):
+def review_task(world, task, verified, context, chat, parallel=False):
+    tools_payload = [
+        _compact_schema(t, max_desc=180) if world.compact_tool_descriptions else t
+        for t in world.tools.values()
+    ]
     review_input = {
-        "task": task.model_dump(), "tools": list(world.tools.values()),
+        "task": task.model_dump(), "tools": tools_payload,
         "policies": world.policies, "kind": context["kind"],
-        "diff_patch": verified["effects"], "evidence": verified["evidence"],
+        "diff_patch": summarize_effects(verified["effects"]), "evidence": verified["evidence"],
         "examples": context["examples"],
         "records": context.get("records", {}),
     }
     criteria = ("correctness", "completeness", "satisfaction", "creativity")
-    votes = []
-    for _ in range(3):
+
+    def single_vote(_):
         try:
             vote = request_data(chat, REVIEWER, review_input, Review).model_dump()
             if vote["total"] != sum(vote[key] for key in criteria):
                 raise DataRejected("Inconsistent review total")
+            return vote
         except DataRejected as error:
-            vote = {"reflection": str(error), **dict.fromkeys(criteria, 0)}
-        votes.append(vote)
+            return {"reflection": str(error), **dict.fromkeys(criteria, 0)}
+
+    if parallel:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            votes = list(pool.map(single_vote, range(3)))
+    else:
+        votes = [single_vote(i) for i in range(3)]
     if all(sum(vote[key] for vote in votes) >= 2 for key in criteria):
         return votes
     summary = chat([{"role": "system", "content": SUMMARIZER},
@@ -313,7 +410,7 @@ def review_task(world, task, verified, context, chat):
     raise DataRejected(summary.get("content") or dump(votes))
 
 
-def generate_blueprint(world, context, chat):
+def generate_blueprint(world, context, chat, parallel=False):
     feedback = ""
     previous = None
     for _ in range(4):
@@ -332,12 +429,23 @@ def generate_blueprint(world, context, chat):
                     raise DataRejected("Use only the sampled write tool for this one-call task")
             if context["kind"] in {"no_tool", "infeasible"} and task.a_gt:
                 raise DataRejected("No-tool and infeasible cases require no reference writes")
+            if (
+                context["kind"] == "multi_step"
+                and context.get("write_tools")
+                and not task.a_gt
+            ):
+                raise DataRejected(
+                    f"A multi_step task should include at least one state-changing write call in a_gt "
+                    f"from {context['write_tools']}"
+                )
             if context["kind"] in {"single_call", "parallel", "multi_step", "multi_turn",
                                    "clarification", "policy", "recovery"} and not (
                                        task.a_gt or task.evidence):
-                raise DataRejected("This scenario needs executable evidence")
+                raise DataRejected(
+                    "This scenario needs executable evidence (add read calls to evidence or write calls to a_gt)"
+                )
             verified = execute_reference(world, task)
-            return task, verified, review_task(world, task, verified, context, chat)
+            return task, verified, review_task(world, task, verified, context, chat, parallel=parallel)
         except DataRejected as error:
             feedback = str(error)
     raise DataRejected(feedback)
