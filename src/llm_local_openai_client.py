@@ -8,27 +8,25 @@ from typing import override
 from pydantic import BaseModel
 
 if __package__:
-    from .llm_local_retry import request_chat_with_retries
+    from .llm_local_retry import request_chat_message_with_retries
     from .llm_remote_client import ChatTokenizer, LLMClient, load_tokenizer
     from .llm_request_helpers import (
         LLMMessage,
-        append_reasoning_message,
         build_json_messages,
         build_response_format,
+        is_deepseek_endpoint,
         parse_json_output,
-        parse_reasoning_response,
     )
     from .llm_token_accounting import TokenCounter, TokenUsage
 else:
-    from llm_local_retry import request_chat_with_retries
+    from llm_local_retry import request_chat_message_with_retries
     from llm_remote_client import ChatTokenizer, LLMClient, load_tokenizer
     from llm_request_helpers import (
         LLMMessage,
-        append_reasoning_message,
         build_json_messages,
         build_response_format,
+        is_deepseek_endpoint,
         parse_json_output,
-        parse_reasoning_response,
     )
     from llm_token_accounting import TokenCounter, TokenUsage
 
@@ -52,21 +50,25 @@ class LocalOpenAILLMClient(LLMClient):
         api_model: str = "local-model",
         hf_tokenizer_id: str | None = None,
         debug_mode: bool = False,
+        enable_thinking: bool = False,
     ) -> None:
+        normalized_url = url.rstrip("/")
         super().__init__(
-            url=url,
+            url=normalized_url,
             api_key=api_key,
             api_model=api_model,
             hf_tokenizer_id=None,
             debug_mode=debug_mode,
+            enable_thinking=enable_thinking,
         )
-        self.url: str = url
+        self.url: str = normalized_url
         self.headers: dict[str, str] = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
         self.api_model: str = api_model
         self.debug_mode: bool = debug_mode
+        self.enable_thinking: bool = enable_thinking
         self.total_calls: int = 0
         self.token_usage: TokenUsage = TokenUsage()
         self.token_counter: TokenCounter = TokenCounter()
@@ -103,20 +105,27 @@ class LocalOpenAILLMClient(LLMClient):
             self.total_calls += 1
             return response
 
-        response_text = request_chat_with_retries(
+        options: dict[str, object] = {"model": self.api_model, **kwargs}
+        if is_deepseek_endpoint(self.url) and "thinking" not in options:
+            options["thinking"] = {
+                "type": "enabled" if self.enable_thinking else "disabled"
+            }
+
+        content, reasoning = request_chat_message_with_retries(
             self.url,
             self.headers,
             messages,
-            {"model": self.api_model, **kwargs},
+            options,
         )
-        completion_tokens = self.token_counter.count_completion_tokens(response_text)
+        counted_text = f"{reasoning}\n{content}" if reasoning else content
+        completion_tokens = self.token_counter.count_completion_tokens(counted_text)
         self.token_usage.add(
             prompt=prompt_tokens,
             completion=completion_tokens,
             total=prompt_tokens + completion_tokens,
         )
         self.total_calls += 1
-        return parse_reasoning_response(response_text)
+        return content, reasoning
 
     @override
     def json_output(
@@ -126,20 +135,17 @@ class LocalOpenAILLMClient(LLMClient):
         schema: BaseModel | None = None,
         reasoning: bool = True,
     ) -> tuple[object, str]:
+        _ = reasoning
         messages = build_json_messages(prompt, system_prompt, schema)
-        if reasoning:
-            reasoning_str, _ = self.chat(
-                messages=[
-                    *messages,
-                    {"role": "assistant", "content": "<think>\n"},
-                ],
-                kwargs={"stop": ["</think>"]},
-            )
-        else:
-            reasoning_str = ""
-
-        raw_json, _ = self.chat(
-            messages=append_reasoning_message(messages, reasoning_str),
-            kwargs={"response_format": build_response_format(schema, strict=True)},
+        deepseek = is_deepseek_endpoint(self.url)
+        raw_json, reasoning_str = self.chat(
+            messages=messages,
+            kwargs={
+                "response_format": build_response_format(
+                    schema,
+                    strict=not deepseek,
+                    json_object_only=deepseek,
+                )
+            },
         )
         return parse_json_output(raw_json), reasoning_str

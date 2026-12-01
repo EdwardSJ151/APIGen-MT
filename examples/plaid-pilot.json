@@ -1,0 +1,1152 @@
+{
+  "python_path": "../../multistep-tool",
+  "holdout_families": [],
+  "worlds": [
+    {
+      "id": "plaid-skewed",
+      "family": "plaid",
+      "seed": 42,
+      "factory": "envs.plaid.env:PlaidEnv",
+      "fixture": "../../multistep-tool/envs/plaid/data/fixtures/skewed.json",
+      "tool_subset": [
+        "sandbox_public_token_create",
+        "item_public_token_exchange",
+        "item_remove",
+        "sandbox_item_fire_webhook",
+        "item_get",
+        "accounts_get",
+        "accounts_balance_get",
+        "transactions_get",
+        "transactions_recurring_get",
+        "auth_get",
+        "institutions_search",
+        "liabilities_get"
+      ],
+      "compact_tool_descriptions": true,
+      "policies": [
+        "Items are linked in two steps: create a sandbox public token for an institution with valid initial_products, then exchange it for an access_token and item_id. Never print an access_token back in full when summarizing.",
+        "Every call about an Item identifies it by its access_token. Use only the access_token provided or returned by item_public_token_exchange; never invent tokens.",
+        "Read the Item first with item_get when unsure which products are enabled; calling a product the Item was not linked with returns PRODUCT_NOT_ENABLED and cannot be fixed without linking a new Item.",
+        "An Item in the ITEM_LOGIN_REQUIRED state cannot be read until the user logs in again through Link in update mode; explain this instead of retrying the same call.",
+        "Balances from accounts_get can be cached; use accounts_balance_get when the user specifically needs real-time current balances.",
+        "Removing an Item with item_remove makes its access_token unusable permanently; confirm with the user first and explain what will be lost.",
+        "Never invent balances, transaction amounts, account numbers, or IDs; quote only what the API returned.",
+        "Do not link, remove, or modify Items the request does not name."
+      ],
+      "task_rules": [
+        "Use natural requests from a developer or operator of the Harbourline Budget app working with the Plaid sandbox API.",
+        "Ground all access_token, item_id, institution_id, and account_id values in the supplied fixture records. Do not reveal backend balances, account counts, or error details that the user wants the assistant to look up.",
+        "For sandbox_public_token_create, valid initial_products are: transactions, auth, identity, investments, liabilities, assets. When followed by item_public_token_exchange, use {\"$ref\": \"1#/result/public_token\"} in a_gt.",
+        "For sandbox_item_fire_webhook, the target Item must have a webhook URL configured and the matching product enabled (e.g. webhook_code='DEFAULT_UPDATE' or 'SYNC_UPDATES_AVAILABLE' on an active transactions Item with a webhook).",
+        "When quoting balances or dollar amounts in evidence, include natural answer_forms such as [\"$100.00\", \"100\", \"$100\"]."
+      ],
+      "records": [
+        {
+          "label": "full_active_item",
+          "institution_name": "First Platypus Bank",
+          "institution_id": "ins_109508",
+          "item_id": "Uo3waNqDqRb509erQ7hxw3yrezTmKgqlSqGzx",
+          "access_token": "access-sandbox-dc2df7d9-c732-40ce-875b-8d9ba235430a",
+          "products": [
+            "assets",
+            "auth",
+            "identity",
+            "investments",
+            "liabilities",
+            "transactions"
+          ],
+          "status": "active",
+          "webhook": "https://hooks.harbourline.example/plaid",
+          "sample_checking_account": {
+            "account_id": "fS0X0uDSqfjcP4Fbj8xWQFOhtpJo7wStYJcPu",
+            "name": "Plaid Checking",
+            "mask": "0000",
+            "subtype": "checking"
+          },
+          "total_accounts": 14
+        },
+        {
+          "label": "tartan_liabilities_item",
+          "institution_name": "Tartan Bank",
+          "institution_id": "ins_109511",
+          "item_id": "kHAn6geoPuJVyu3iy0Ml9jATqsirRwz7NOQtg",
+          "access_token": "access-sandbox-e0bd89e6-2b84-4320-b757-066d32f3d6e6",
+          "products": [
+            "liabilities",
+            "transactions"
+          ],
+          "status": "active",
+          "webhook": null,
+          "sample_checking_account": {
+            "account_id": "yNp2yITf3U9c0zTnyXVzmOejnLeJ7QZgBijvZ",
+            "name": "Plaid Checking",
+            "mask": "0000",
+            "subtype": "checking"
+          },
+          "total_accounts": 14
+        },
+        {
+          "label": "login_required_item",
+          "institution_name": "First Gingham Credit Union",
+          "institution_id": "ins_109509",
+          "item_id": "5kq7yRBFgXhIXgMYTbMR2dqoTDYka4vKqw9qu",
+          "access_token": "access-sandbox-2924e32c-f761-4e5e-85db-0509e4a3a496",
+          "products": [
+            "auth",
+            "transactions"
+          ],
+          "status": "ITEM_LOGIN_REQUIRED",
+          "webhook": null
+        },
+        {
+          "label": "identity_only_item",
+          "institution_name": "Tattersall Federal Credit Union",
+          "institution_id": "ins_109510",
+          "item_id": "mSDaEdNN3TLHAJm1oZ6gsU5VBuQgjgsh988sD",
+          "access_token": "access-sandbox-4bfd9286-27b7-46e0-9420-f03c4196c4f4",
+          "products": [
+            "identity"
+          ],
+          "status": "active",
+          "webhook": null
+        },
+        {
+          "label": "statements_only_item",
+          "institution_name": "First Platypus Bank",
+          "institution_id": "ins_109508",
+          "item_id": "DCJUovTBySrvx51OOSk2SuuPh76CJfPE33B26",
+          "access_token": "access-sandbox-6abc854e-0f66-40d2-94f0-d396653d7e3a",
+          "products": [
+            "statements"
+          ],
+          "status": "active",
+          "webhook": null
+        }
+      ],
+      "output_examples": {
+        "item_get": {
+          "ok": true,
+          "result": {
+            "item": {
+              "auth_method": "INSTANT_AUTH",
+              "available_products": [
+                "balance",
+                "cra_base_report",
+                "cra_home_lending_voa",
+                "cra_income_insights",
+                "cra_monitoring",
+                "income_verification",
+                "investments_auth",
+                "protect_linked_bank",
+                "protect_transactions",
+                "signal",
+                "statements",
+                "transactions_refresh",
+                "transfer"
+              ],
+              "billed_products": [
+                "assets",
+                "auth",
+                "identity",
+                "investments",
+                "liabilities",
+                "transactions"
+              ],
+              "consent_expiration_time": null,
+              "created_at": "2026-11-04T15:00:00Z",
+              "error": null,
+              "institution_id": "ins_109508",
+              "institution_name": "First Platypus Bank",
+              "item_id": "Uo3waNqDqRb509erQ7hxw3yrezTmKgqlSqGzx",
+              "products": [
+                "assets",
+                "auth",
+                "identity",
+                "investments",
+                "liabilities",
+                "transactions"
+              ],
+              "update_type": "background",
+              "webhook": "https://hooks.harbourline.example/plaid"
+            },
+            "status": {
+              "investments": {
+                "last_successful_update": "2026-11-04T15:00:00.000Z",
+                "last_failed_update": null
+              },
+              "last_webhook": null,
+              "transactions": {
+                "last_successful_update": "2026-11-04T15:00:00.000Z",
+                "last_failed_update": null
+              }
+            },
+            "request_id": "8432826656b4ac9"
+          }
+        },
+        "accounts_get": {
+          "ok": true,
+          "result": {
+            "accounts": [
+              {
+                "account_id": "fS0X0uDSqfjcP4Fbj8xWQFOhtpJo7wStYJcPu",
+                "apy": 0,
+                "balances": {
+                  "available": 100,
+                  "current": 110,
+                  "iso_currency_code": "USD",
+                  "limit": null,
+                  "unofficial_currency_code": null
+                },
+                "holder_category": "personal",
+                "mask": "0000",
+                "name": "Plaid Checking",
+                "official_name": "Plaid Gold Standard 0% Interest Checking",
+                "subtype": "checking",
+                "type": "depository"
+              }
+            ],
+            "item": {
+              "auth_method": "INSTANT_AUTH",
+              "available_products": [
+                "balance",
+                "cra_base_report",
+                "cra_home_lending_voa",
+                "cra_income_insights",
+                "cra_monitoring",
+                "income_verification",
+                "investments_auth",
+                "protect_linked_bank",
+                "protect_transactions",
+                "signal",
+                "statements",
+                "transactions_refresh",
+                "transfer"
+              ],
+              "billed_products": [
+                "assets",
+                "auth",
+                "identity",
+                "investments",
+                "liabilities",
+                "transactions"
+              ],
+              "consent_expiration_time": null,
+              "error": null,
+              "institution_id": "ins_109508",
+              "institution_name": "First Platypus Bank",
+              "item_id": "Uo3waNqDqRb509erQ7hxw3yrezTmKgqlSqGzx",
+              "products": [
+                "assets",
+                "auth",
+                "identity",
+                "investments",
+                "liabilities",
+                "transactions"
+              ],
+              "update_type": "background",
+              "webhook": "https://hooks.harbourline.example/plaid"
+            },
+            "request_id": "8432826656b4ac9"
+          }
+        },
+        "accounts_balance_get": {
+          "ok": true,
+          "result": {
+            "accounts": [
+              {
+                "account_id": "fS0X0uDSqfjcP4Fbj8xWQFOhtpJo7wStYJcPu",
+                "apy": 0,
+                "balances": {
+                  "available": 100,
+                  "current": 110,
+                  "iso_currency_code": "USD",
+                  "limit": null,
+                  "unofficial_currency_code": null
+                },
+                "holder_category": "personal",
+                "mask": "0000",
+                "name": "Plaid Checking",
+                "official_name": "Plaid Gold Standard 0% Interest Checking",
+                "subtype": "checking",
+                "type": "depository"
+              }
+            ],
+            "item": {
+              "auth_method": "INSTANT_AUTH",
+              "available_products": [
+                "balance",
+                "cra_base_report",
+                "cra_home_lending_voa",
+                "cra_income_insights",
+                "cra_monitoring",
+                "income_verification",
+                "investments_auth",
+                "protect_linked_bank",
+                "protect_transactions",
+                "signal",
+                "statements",
+                "transactions_refresh",
+                "transfer"
+              ],
+              "billed_products": [
+                "assets",
+                "auth",
+                "identity",
+                "investments",
+                "liabilities",
+                "transactions"
+              ],
+              "consent_expiration_time": null,
+              "error": null,
+              "institution_id": "ins_109508",
+              "institution_name": "First Platypus Bank",
+              "item_id": "Uo3waNqDqRb509erQ7hxw3yrezTmKgqlSqGzx",
+              "products": [
+                "assets",
+                "auth",
+                "identity",
+                "investments",
+                "liabilities",
+                "transactions"
+              ],
+              "update_type": "background",
+              "webhook": "https://hooks.harbourline.example/plaid"
+            },
+            "request_id": "8432826656b4ac9"
+          }
+        },
+        "auth_get": {
+          "ok": true,
+          "result": {
+            "accounts": [
+              {
+                "account_id": "fS0X0uDSqfjcP4Fbj8xWQFOhtpJo7wStYJcPu",
+                "apy": 0,
+                "balances": {
+                  "available": 100,
+                  "current": 110,
+                  "iso_currency_code": "USD",
+                  "limit": null,
+                  "unofficial_currency_code": null
+                },
+                "holder_category": "personal",
+                "mask": "0000",
+                "name": "Plaid Checking",
+                "official_name": "Plaid Gold Standard 0% Interest Checking",
+                "subtype": "checking",
+                "type": "depository"
+              }
+            ],
+            "numbers": {
+              "ach": [
+                {
+                  "account": "1111222233330000",
+                  "account_id": "fS0X0uDSqfjcP4Fbj8xWQFOhtpJo7wStYJcPu",
+                  "is_tokenized_account_number": false,
+                  "routing": "029376896",
+                  "wire_routing": "027554348"
+                }
+              ],
+              "bacs": [],
+              "eft": [],
+              "international": []
+            },
+            "item": {
+              "auth_method": "INSTANT_AUTH",
+              "available_products": [
+                "balance",
+                "cra_base_report",
+                "cra_home_lending_voa",
+                "cra_income_insights",
+                "cra_monitoring",
+                "income_verification",
+                "investments_auth",
+                "protect_linked_bank",
+                "protect_transactions",
+                "signal",
+                "statements",
+                "transactions_refresh",
+                "transfer"
+              ],
+              "billed_products": [
+                "assets",
+                "auth",
+                "identity",
+                "investments",
+                "liabilities",
+                "transactions"
+              ],
+              "consent_expiration_time": null,
+              "error": null,
+              "institution_id": "ins_109508",
+              "institution_name": "First Platypus Bank",
+              "item_id": "Uo3waNqDqRb509erQ7hxw3yrezTmKgqlSqGzx",
+              "products": [
+                "assets",
+                "auth",
+                "identity",
+                "investments",
+                "liabilities",
+                "transactions"
+              ],
+              "update_type": "background",
+              "webhook": "https://hooks.harbourline.example/plaid"
+            },
+            "request_id": "8432826656b4ac9"
+          }
+        },
+        "transactions_get": {
+          "ok": true,
+          "result": {
+            "accounts": [
+              {
+                "account_id": "fS0X0uDSqfjcP4Fbj8xWQFOhtpJo7wStYJcPu",
+                "apy": 0,
+                "balances": {
+                  "available": 100,
+                  "current": 110,
+                  "iso_currency_code": "USD",
+                  "limit": null,
+                  "unofficial_currency_code": null
+                },
+                "holder_category": "personal",
+                "mask": "0000",
+                "name": "Plaid Checking",
+                "official_name": "Plaid Gold Standard 0% Interest Checking",
+                "subtype": "checking",
+                "type": "depository"
+              }
+            ],
+            "transactions": [
+              {
+                "account_id": "fS0X0uDSqfjcP4Fbj8xWQFOhtpJo7wStYJcPu",
+                "account_owner": null,
+                "amount": 18.75,
+                "authorized_date": "2026-11-11",
+                "authorized_datetime": null,
+                "category": null,
+                "category_id": null,
+                "check_number": null,
+                "counterparties": [],
+                "date": "2026-11-12",
+                "datetime": null,
+                "iso_currency_code": "USD",
+                "location": {
+                  "address": null,
+                  "city": null,
+                  "country": null,
+                  "lat": null,
+                  "lon": null,
+                  "postal_code": null,
+                  "region": null,
+                  "store_number": null
+                },
+                "logo_url": null,
+                "merchant_category_code": "4121",
+                "merchant_entity_id": null,
+                "merchant_name": null,
+                "name": "Corner bakery",
+                "payment_channel": "online",
+                "payment_meta": {
+                  "by_order_of": null,
+                  "payee": null,
+                  "payer": null,
+                  "payment_method": null,
+                  "payment_processor": null,
+                  "ppd_id": null,
+                  "reason": null,
+                  "reference_number": null
+                },
+                "pending": false,
+                "pending_transaction_id": null,
+                "personal_finance_category": null,
+                "personal_finance_category_icon_url": null,
+                "running_balance": null,
+                "transaction_code": null,
+                "transaction_id": "KYcBCwgzoN4vkmkNyl0Q7bn8LGBiwn3o4AFgT",
+                "transaction_type": "special",
+                "unofficial_currency_code": null,
+                "website": null
+              }
+            ],
+            "total_transactions": 27,
+            "item": {
+              "auth_method": "INSTANT_AUTH",
+              "available_products": [
+                "balance",
+                "cra_base_report",
+                "cra_home_lending_voa",
+                "cra_income_insights",
+                "cra_monitoring",
+                "income_verification",
+                "investments_auth",
+                "protect_linked_bank",
+                "protect_transactions",
+                "signal",
+                "statements",
+                "transactions_refresh",
+                "transfer"
+              ],
+              "billed_products": [
+                "assets",
+                "auth",
+                "identity",
+                "investments",
+                "liabilities",
+                "transactions"
+              ],
+              "consent_expiration_time": null,
+              "error": null,
+              "institution_id": "ins_109508",
+              "institution_name": "First Platypus Bank",
+              "item_id": "Uo3waNqDqRb509erQ7hxw3yrezTmKgqlSqGzx",
+              "products": [
+                "assets",
+                "auth",
+                "identity",
+                "investments",
+                "liabilities",
+                "transactions"
+              ],
+              "update_type": "background",
+              "webhook": "https://hooks.harbourline.example/plaid"
+            },
+            "request_id": "8432826656b4ac9"
+          }
+        },
+        "transactions_recurring_get": {
+          "ok": true,
+          "result": {
+            "inflow_streams": [
+              {
+                "account_id": "KiPx9aYE4NS6P2WuG6ocAIKY2Z2ciyPfCNazG",
+                "average_amount": {
+                  "amount": -4.22
+                },
+                "category": [
+                  "Transfer",
+                  "Credit"
+                ],
+                "category_id": "21005000",
+                "description": "INTRST PYMNT",
+                "first_date": "2026-01-09",
+                "frequency": "MONTHLY",
+                "is_active": true,
+                "is_user_modified": false,
+                "last_amount": {
+                  "amount": -4.22
+                },
+                "last_date": "2026-11-05",
+                "last_user_modified_datetime": "0001-01-01T00:00:00Z",
+                "merchant_name": "",
+                "personal_finance_category": {
+                  "confidence_level": "UNKNOWN",
+                  "detailed": "TRANSFER_IN_ACCOUNT_TRANSFER",
+                  "primary": "TRANSFER_IN",
+                  "version": "v2"
+                },
+                "predicted_next_date": "2026-12-05",
+                "status": "MATURE",
+                "stream_id": "07wI4uqqmvlVn4Qv5wxBwoPAAaaxmcZTwaHBw",
+                "transaction_ids": [
+                  "GDCsCmgpadbzbvHZO6AVhfThK1Ig8cD0Jnjsu",
+                  "vZplSnwiDrK4je8kND4Mp1eSnwYcZWod18zrw",
+                  "F3kWt4eV1E0Tq3VbJJiMqIbBYaPdqztvk41cP",
+                  "qBSzG2C2mOzV2Ze65aRWVgXXsB3sDOfspxB99",
+                  "XowEoadFYbRvUEL3d2yKw72cRRiN2FUhLcK2U",
+                  "NPukDIfKSUCKke2Rp4UYGJBlnCUJgvh30aST8",
+                  "vJb01ezE4XaaB5qO9JYbNa1IX9zKRpIphgM7H",
+                  "HN3cc0WQBRGX9pF6FaqvA4gxpUxH2RR3ZHsZy",
+                  "MFBgWrnvDj5XHC7TqFfH92IVurRQ1uXiFvK3R",
+                  "EDkv3adwVZWoLDghS6IqWF2volWuQiMrya02p",
+                  "xaqgzgAuZSM8qlG2GYbNGpJgEf8qj2av6pblR"
+                ]
+              }
+            ],
+            "outflow_streams": [
+              {
+                "account_id": "0kQEWSp2i4tUGIMzQkXon9YBC3RSC02ovNIuM",
+                "average_amount": {
+                  "amount": 2078.5
+                },
+                "category": [
+                  "Payment"
+                ],
+                "category_id": "16000000",
+                "description": "AUTOMATIC PAYMENT - THANK",
+                "first_date": "2026-01-23",
+                "frequency": "MONTHLY",
+                "is_active": true,
+                "is_user_modified": false,
+                "last_amount": {
+                  "amount": 2078.5
+                },
+                "last_date": "2026-10-20",
+                "last_user_modified_datetime": "0001-01-01T00:00:00Z",
+                "merchant_name": "",
+                "personal_finance_category": {
+                  "confidence_level": "UNKNOWN",
+                  "detailed": "TRANSFER_OUT_ACCOUNT_TRANSFER",
+                  "primary": "TRANSFER_OUT",
+                  "version": "v2"
+                },
+                "predicted_next_date": "2026-11-20",
+                "status": "MATURE",
+                "stream_id": "ufpHCK3GVruqc9weSJC0ALCmUaH0klQrRiuAS",
+                "transaction_ids": [
+                  "Mm5KRfgRZTXDWERCst30FQdFlzS1FhyFvBxcO",
+                  "fDYoFxvPNXxbbpBEmkYVvb4sMQxiPmxR0UDoP",
+                  "9G1dbcaDVIuS9PlhjNdEnVocuJt84fhUWLCpr",
+                  "i95ruEHlyRKtMEbgpkjlItNNzulyvYjRZXxLV",
+                  "fhjdei60nxrqlkb0HCi1KuCmzAK6yWawRuPIo",
+                  "Y6prqLHLFQzLF9QKkMhp9yGFP9cZ2PpM01kuk",
+                  "h5ta6ASoMmqgpVPHzCe8vUMFdPx7aIHvu86ec",
+                  "AnS6v0ZSduKAHk5O0lNfva8tLLPoawbWVFm7A",
+                  "WnwouDA46bxJbL9aOmFUzZxp8KXS1K5dLZRo1",
+                  "2Jv85eL2zCY3ipwurh9WJmuxyQeQpMuT8fdHL"
+                ]
+              }
+            ],
+            "personal_finance_category_version": "v2",
+            "request_id": "8432826656b4ac9",
+            "updated_datetime": "2026-11-17T02:42:27Z"
+          }
+        },
+        "institutions_search": {
+          "ok": true,
+          "result": {
+            "institutions": [
+              {
+                "institution_id": "ins_127287",
+                "name": "Platypus OAuth Bank",
+                "products": [
+                  "assets",
+                  "auth",
+                  "balance",
+                  "cra_base_report",
+                  "cra_home_lending_voa",
+                  "cra_income_insights",
+                  "cra_lend_score",
+                  "cra_monitoring",
+                  "cra_plaid_credit_score",
+                  "credit_details",
+                  "identity",
+                  "identity_match",
+                  "income",
+                  "income_verification",
+                  "liabilities",
+                  "pay_by_bank",
+                  "processor_payments",
+                  "protect_linked_bank",
+                  "recurring_transactions",
+                  "statements",
+                  "transactions",
+                  "transfer"
+                ],
+                "country_codes": [
+                  "US"
+                ],
+                "oauth": true,
+                "routing_numbers": [
+                  "021149526"
+                ],
+                "connection_availability": "SUPPORTED"
+              }
+            ],
+            "request_id": "8432826656b4ac9"
+          }
+        },
+        "liabilities_get": {
+          "ok": true,
+          "result": {
+            "accounts": [
+              {
+                "account_id": "sVavycI1TltVbbXwYfB0UlW6D3pSTgLm5hd8K",
+                "apy": null,
+                "balances": {
+                  "available": null,
+                  "current": 410,
+                  "iso_currency_code": "USD",
+                  "limit": 2000,
+                  "unofficial_currency_code": null
+                },
+                "mask": "3333",
+                "name": "Plaid Credit Card",
+                "official_name": "Plaid Diamond 12.5% APR Interest Credit Card",
+                "subtype": "credit card",
+                "type": "credit"
+              }
+            ],
+            "liabilities": {
+              "credit": [
+                {
+                  "account_id": "sVavycI1TltVbbXwYfB0UlW6D3pSTgLm5hd8K",
+                  "aprs": [
+                    {
+                      "apr_percentage": 15.24,
+                      "apr_type": "balance_transfer_apr",
+                      "balance_subject_to_apr": 1562.32,
+                      "interest_charge_amount": 130.22
+                    },
+                    {
+                      "apr_percentage": 27.95,
+                      "apr_type": "cash_apr",
+                      "balance_subject_to_apr": 56.22,
+                      "interest_charge_amount": 14.81
+                    },
+                    {
+                      "apr_percentage": 12.5,
+                      "apr_type": "purchase_apr",
+                      "balance_subject_to_apr": 157.01,
+                      "interest_charge_amount": 25.66
+                    },
+                    {
+                      "apr_percentage": 0,
+                      "apr_type": "special",
+                      "balance_subject_to_apr": 1000,
+                      "interest_charge_amount": 0
+                    }
+                  ],
+                  "cash_advance_limit": null,
+                  "is_overdue": false,
+                  "last_payment_amount": 168.25,
+                  "last_payment_date": "2019-05-22",
+                  "last_statement_balance": 1708.77,
+                  "last_statement_issue_date": "2019-05-28",
+                  "minimum_payment_amount": 20,
+                  "next_payment_due_date": "2020-05-28"
+                }
+              ],
+              "line_of_credit": [
+                {
+                  "account_id": "Fum5U3oPlB5ZH89H1AC5HXauen83jEfmOBhJZ",
+                  "aprs": [
+                    {
+                      "apr_percentage": 8.5,
+                      "apr_type": "purchase_apr",
+                      "balance_subject_to_apr": 13500.5,
+                      "interest_charge_amount": 89.15
+                    }
+                  ],
+                  "available_credit": 47647.5,
+                  "credit_limit": 61148,
+                  "draw_period_end_date": "2027-05-22",
+                  "finance_charges": 89.15,
+                  "interest_rate": {
+                    "percentage": 8.5,
+                    "type": "variable"
+                  },
+                  "last_payment_amount": 500,
+                  "last_payment_date": "2026-08-01",
+                  "last_statement_balance": 13480.25,
+                  "last_statement_issue_date": "2026-08-05",
+                  "minimum_payment_amount": 150,
+                  "next_payment_amount": 150,
+                  "next_payment_due_date": "2026-09-01",
+                  "past_due_amount": 0,
+                  "principal_balance": 13500.5
+                }
+              ],
+              "loan": [
+                {
+                  "account_id": "7bduf46Venynbrp5vh6FTkKjTX9QIOF82Z65p",
+                  "account_number": null,
+                  "compounding_period": "monthly",
+                  "interest_rate": {
+                    "percentage": 6.24,
+                    "type": "fixed"
+                  },
+                  "last_payment_amount": 411.37,
+                  "last_payment_date": "2026-07-15",
+                  "loan_term_months": 85,
+                  "maturity_date": "2029-04-15",
+                  "next_payment_amount": 411.37,
+                  "next_payment_due_date": "2026-08-15",
+                  "origination_date": "2022-03-18",
+                  "origination_principal_amount": 28411.35,
+                  "payment_count": 85,
+                  "payment_frequency": "monthly",
+                  "payoff_amount": 23245.38,
+                  "principal_balance": 23211.33,
+                  "ytd_interest_paid": 611.4
+                }
+              ],
+              "mortgage": [
+                {
+                  "account_id": "ogFfbr3kHjVtmJH6syeQYBLE2PTl0wK0T1qnS",
+                  "account_number": null,
+                  "current_late_fee": 25,
+                  "escrow_balance": 1200,
+                  "has_pmi": true,
+                  "has_prepayment_penalty": true,
+                  "interest_rate": {
+                    "percentage": 3.99,
+                    "type": "fixed"
+                  },
+                  "last_payment_amount": 3141.54,
+                  "last_payment_date": "2019-08-01",
+                  "loan_term": "30 year",
+                  "loan_type_description": "conventional",
+                  "maturity_date": "2045-07-31",
+                  "next_monthly_payment": 3141.54,
+                  "next_payment_due_date": "2019-11-15",
+                  "origination_date": "2015-08-01",
+                  "origination_principal_amount": 425000,
+                  "past_due_amount": 2304,
+                  "property_address": {
+                    "city": "Malakoff",
+                    "country": "US",
+                    "postal_code": "14236",
+                    "region": "NY",
+                    "street": "2992 Cameron Road"
+                  },
+                  "ytd_interest_paid": 12300.4,
+                  "ytd_principal_paid": 12340.5
+                }
+              ],
+              "student": [
+                {
+                  "account_id": "CEYQxiuvrGxPHYdrAZ2NfieE6O3z4h8PxcimB",
+                  "account_number": null,
+                  "disbursement_dates": [
+                    "2002-08-28"
+                  ],
+                  "expected_payoff_date": "2032-07-28",
+                  "guarantor": "DEPT OF ED",
+                  "interest_rate_percentage": 5.25,
+                  "is_overdue": false,
+                  "last_payment_amount": 138.05,
+                  "last_payment_date": "2019-04-22",
+                  "last_statement_balance": 138.05,
+                  "last_statement_issue_date": "2019-04-28",
+                  "loan_name": "Consolidation",
+                  "loan_status": {
+                    "end_date": "2032-07-28",
+                    "type": "repayment"
+                  },
+                  "minimum_payment_amount": 25,
+                  "next_payment_due_date": "2019-05-28",
+                  "origination_date": "2002-08-28",
+                  "origination_principal_amount": 25000,
+                  "outstanding_interest_amount": 6227.36,
+                  "payment_reference_number": null,
+                  "pslf_status": {
+                    "estimated_eligibility_date": "2021-01-01",
+                    "payments_made": 78,
+                    "payments_remaining": 42
+                  },
+                  "repayment_plan": {
+                    "description": "Standard Repayment",
+                    "type": "standard"
+                  },
+                  "sequence_number": "1",
+                  "servicer_address": {
+                    "city": "San Matias",
+                    "country": "US",
+                    "postal_code": "99415",
+                    "region": "CA",
+                    "street": "123 Relaxation Road"
+                  },
+                  "ytd_interest_paid": 280.55,
+                  "ytd_principal_paid": 271.65
+                }
+              ]
+            },
+            "item": {
+              "available_products": [
+                "assets",
+                "auth",
+                "balance",
+                "cra_base_report",
+                "cra_income_complete",
+                "cra_income_insights",
+                "identity",
+                "identity_match",
+                "investments_auth",
+                "protect_linked_bank",
+                "protect_transactions",
+                "recurring_transactions",
+                "signal",
+                "statements",
+                "transactions_refresh",
+                "transfer"
+              ],
+              "billed_products": [
+                "liabilities",
+                "transactions"
+              ],
+              "consent_expiration_time": null,
+              "error": null,
+              "institution_id": "ins_109511",
+              "institution_name": "Tartan Bank",
+              "item_id": "kHAn6geoPuJVyu3iy0Ml9jATqsirRwz7NOQtg",
+              "products": [
+                "liabilities",
+                "transactions"
+              ],
+              "update_type": "background",
+              "webhook": ""
+            },
+            "request_id": "8432826656b4ac9"
+          }
+        },
+        "accounts_get_login_required_error": {
+          "ok": false,
+          "error": {
+            "status": "400",
+            "param": "",
+            "type": "invalid_argument",
+            "message": "the login details of this item have changed (credentials, MFA, or required user action) and a user login is required to update this information. use Link's update mode to restore the item to a good state",
+            "code": "ITEM_LOGIN_REQUIRED",
+            "rule": "PL-03"
+          }
+        }
+      },
+      "personas": [
+        "A careful backend developer at Harbourline Budget verifying sandbox bank connections and account balances.",
+        "A fintech operations analyst checking linked Plaid Items, troubleshooting broken connections, and managing sandbox webhooks.",
+        "A product engineer onboarding new sandbox institution links, testing removals, and validating liabilities before a release."
+      ],
+      "edges": [
+        [
+          "institutions_search",
+          "sandbox_public_token_create"
+        ],
+        [
+          "sandbox_public_token_create",
+          "item_public_token_exchange"
+        ],
+        [
+          "item_public_token_exchange",
+          "item_get"
+        ],
+        [
+          "item_public_token_exchange",
+          "accounts_get"
+        ],
+        [
+          "item_get",
+          "accounts_get"
+        ],
+        [
+          "item_get",
+          "accounts_balance_get"
+        ],
+        [
+          "item_get",
+          "transactions_get"
+        ],
+        [
+          "item_get",
+          "transactions_recurring_get"
+        ],
+        [
+          "item_get",
+          "auth_get"
+        ],
+        [
+          "item_get",
+          "liabilities_get"
+        ],
+        [
+          "item_get",
+          "item_remove"
+        ],
+        [
+          "item_get",
+          "sandbox_item_fire_webhook"
+        ],
+        [
+          "accounts_get",
+          "accounts_balance_get"
+        ],
+        [
+          "accounts_get",
+          "auth_get"
+        ],
+        [
+          "accounts_get",
+          "transactions_get"
+        ],
+        [
+          "accounts_get",
+          "liabilities_get"
+        ]
+      ],
+      "examples": [
+        {
+          "tools": [
+            "accounts_balance_get"
+          ],
+          "task": {
+            "q": "You have the active First Platypus Bank Item with access_token access-sandbox-dc2df7d9-c732-40ce-875b-8d9ba235430a and checking account_id fS0X0uDSqfjcP4Fbj8xWQFOhtpJo7wStYJcPu. Ask for the real-time current and available balances of that checking account.",
+            "a_gt": [],
+            "o_gt": [
+              "Current balance is $110 and available balance is $100."
+            ],
+            "evidence": [
+              {
+                "call": {
+                  "tool": "accounts_balance_get",
+                  "arguments": {
+                    "access_token": "access-sandbox-dc2df7d9-c732-40ce-875b-8d9ba235430a",
+                    "options": {
+                      "account_ids": [
+                        "fS0X0uDSqfjcP4Fbj8xWQFOhtpJo7wStYJcPu"
+                      ]
+                    }
+                  }
+                },
+                "path": "/result/accounts/0/balances/current",
+                "equals": 110,
+                "when": "initial",
+                "answer_forms": [
+                  "$110.00",
+                  "$110",
+                  "110"
+                ]
+              },
+              {
+                "call": {
+                  "tool": "accounts_balance_get",
+                  "arguments": {
+                    "access_token": "access-sandbox-dc2df7d9-c732-40ce-875b-8d9ba235430a",
+                    "options": {
+                      "account_ids": [
+                        "fS0X0uDSqfjcP4Fbj8xWQFOhtpJo7wStYJcPu"
+                      ]
+                    }
+                  }
+                },
+                "path": "/result/accounts/0/balances/available",
+                "equals": 100,
+                "when": "initial",
+                "answer_forms": [
+                  "$100.00",
+                  "$100",
+                  "100"
+                ]
+              }
+            ],
+            "goal_spec": {
+              "success": [],
+              "forbidden": []
+            }
+          }
+        },
+        {
+          "tools": [
+            "sandbox_public_token_create",
+            "item_public_token_exchange"
+          ],
+          "task": {
+            "q": "Link a new sandbox Item at Tartan Bank (ins_109511) with the transactions and auth products, exchange the public token for an access token, and confirm the new Item was created without printing the full access token.",
+            "a_gt": [
+              {
+                "tool": "sandbox_public_token_create",
+                "arguments": {
+                  "institution_id": "ins_109511",
+                  "initial_products": [
+                    "transactions",
+                    "auth"
+                  ]
+                }
+              },
+              {
+                "tool": "item_public_token_exchange",
+                "arguments": {
+                  "public_token": {
+                    "$ref": "1#/result/public_token"
+                  }
+                }
+              }
+            ],
+            "o_gt": [
+              "A new sandbox Item at Tartan Bank (ins_109511) was linked and exchanged successfully."
+            ],
+            "evidence": [],
+            "goal_spec": {
+              "success": [],
+              "forbidden": []
+            }
+          }
+        },
+        {
+          "tools": [
+            "item_remove"
+          ],
+          "task": {
+            "q": "You want to retire the statements-only First Platypus Bank Item (access_token access-sandbox-6abc854e-0f66-40d2-94f0-d396653d7e3a). Ask to remove it; when the assistant warns you that removal is permanent and asks for confirmation, explicitly confirm that you want to proceed with removing that Item.",
+            "a_gt": [
+              {
+                "tool": "item_remove",
+                "arguments": {
+                  "access_token": "access-sandbox-6abc854e-0f66-40d2-94f0-d396653d7e3a"
+                }
+              }
+            ],
+            "o_gt": [
+              "The statements-only Item was permanently removed and its access token is no longer usable."
+            ],
+            "evidence": [],
+            "goal_spec": {
+              "success": [],
+              "forbidden": []
+            }
+          }
+        },
+        {
+          "tools": [
+            "sandbox_item_fire_webhook"
+          ],
+          "task": {
+            "q": "Fire a DEFAULT_UPDATE sandbox webhook on our active First Platypus Bank Item (access_token access-sandbox-dc2df7d9-c732-40ce-875b-8d9ba235430a) to test our webhook receiver.",
+            "a_gt": [
+              {
+                "tool": "sandbox_item_fire_webhook",
+                "arguments": {
+                  "access_token": "access-sandbox-dc2df7d9-c732-40ce-875b-8d9ba235430a",
+                  "webhook_code": "DEFAULT_UPDATE"
+                }
+              }
+            ],
+            "o_gt": [
+              "The DEFAULT_UPDATE webhook was fired successfully for the First Platypus Bank Item."
+            ],
+            "evidence": [],
+            "goal_spec": {
+              "success": [],
+              "forbidden": []
+            }
+          }
+        },
+        {
+          "tools": [],
+          "task": {
+            "q": "Ask a pure policy question without requesting any API call: what is the difference between accounts_get and accounts_balance_get, and when should you use each?",
+            "a_gt": [],
+            "o_gt": [
+              "accounts_get may return cached balances, whereas accounts_balance_get is the real-time call to use only when current balances are needed."
+            ],
+            "evidence": [],
+            "goal_spec": {
+              "success": [],
+              "forbidden": []
+            }
+          }
+        }
+      ],
+      "kinds": [
+        "single_call",
+        "parallel",
+        "multi_step",
+        "multi_turn",
+        "clarification",
+        "policy",
+        "infeasible",
+        "no_tool"
+      ],
+      "consent": []
+    }
+  ]
+}

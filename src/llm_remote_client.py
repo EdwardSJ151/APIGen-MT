@@ -1,4 +1,4 @@
-"""Friendli-compatible remote LLM client."""
+"""DeepSeek and OpenAI-compatible remote LLM client."""
 
 from __future__ import annotations
 
@@ -12,26 +12,24 @@ if __package__:
     from .llm_debug_logger import log_llm_call
     from .llm_request_helpers import (
         LLMMessage,
-        append_reasoning_message,
         build_json_messages,
         build_response_format,
         extract_completion_text,
-        extract_message_text,
+        extract_message_and_reasoning,
+        is_deepseek_endpoint,
         parse_json_output,
-        parse_reasoning_response,
         request_json,
     )
 else:
     from llm_debug_logger import log_llm_call
     from llm_request_helpers import (
         LLMMessage,
-        append_reasoning_message,
         build_json_messages,
         build_response_format,
         extract_completion_text,
-        extract_message_text,
+        extract_message_and_reasoning,
+        is_deepseek_endpoint,
         parse_json_output,
-        parse_reasoning_response,
         request_json,
     )
 
@@ -77,24 +75,30 @@ def load_tokenizer(
 
 
 class LLMClient:
-    """Client for Friendli's chat and text-completion endpoints."""
+    """Client for DeepSeek and OpenAI-compatible chat endpoints."""
 
     def __init__(
         self,
-        url: str = "https://api.friendli.ai/serverless/v1",
+        url: str = "https://api.deepseek.com/v1",
         api_key: str | None = None,
-        api_model: str = "deepseek-r1",
-        hf_tokenizer_id: str | None = "deepseek-ai/deepseek-v3",
+        api_model: str = "deepseek-flash",
+        hf_tokenizer_id: str | None = None,
         debug_mode: bool = False,
+        enable_thinking: bool = False,
     ) -> None:
-        self.url: str = url
-        token = api_key or os.getenv("FRIENDLI_TOKEN")
+        self.url: str = url.rstrip("/")
+        token = (
+            api_key
+            or os.getenv("DEEPSEEK_API_KEY")
+            or os.getenv("OPENAI_API_KEY")
+        )
         self.headers: dict[str, str] = {
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
         }
         self.api_model: str = api_model
         self.debug_mode: bool = debug_mode
+        self.enable_thinking: bool = enable_thinking
         self.tokenizer: ChatTokenizer | None = (
             load_tokenizer(
                 hf_tokenizer_id,
@@ -141,7 +145,7 @@ class LLMClient:
                 kwargs=kwargs,
             )
 
-        if messages[-1]["role"] == "assistant":
+        if messages[-1]["role"] == "assistant" and self.tokenizer is not None:
             prompt = self.__apply_chat_template(messages, prefill=True)
             return self.completions(prompt=prompt, kwargs=kwargs), ""
 
@@ -150,12 +154,17 @@ class LLMClient:
             "messages": messages,
             **kwargs,
         }
+        if is_deepseek_endpoint(self.url) and "thinking" not in payload:
+            payload["thinking"] = {
+                "type": "enabled" if self.enable_thinking else "disabled"
+            }
+
         response_object = request_json(
             f"{self.url}/chat/completions",
             self.headers,
             payload,
         )
-        response = extract_message_text(response_object, "content")
+        content, reasoning = extract_message_and_reasoning(response_object)
 
         if self.debug_mode:
             log_llm_call(
@@ -165,10 +174,11 @@ class LLMClient:
                 endpoint=f"{self.url}/chat/completions",
                 messages=messages,
                 kwargs=kwargs,
-                response=response,
+                response=content,
+                reasoning=reasoning or None,
             )
 
-        return parse_reasoning_response(response)
+        return content, reasoning
 
     def generate(
         self,
@@ -199,23 +209,14 @@ class LLMClient:
         schema: BaseModel | None = None,
         reasoning: bool = True,
     ) -> tuple[object, str]:
+        _ = reasoning
         messages = build_json_messages(prompt, system_prompt, schema)
-        if reasoning:
-            reasoning_messages = [
-                *messages,
-                {"role": "assistant", "content": "<think>\n"},
-            ]
-            reasoning_str, _ = self.chat(
-                messages=reasoning_messages,
-                kwargs={"stop": ["</think>"]},
-            )
-        else:
-            reasoning_str = ""
-
-        final_messages = append_reasoning_message(messages, reasoning_str)
-        response_format = build_response_format(schema)
-        raw_json, _ = self.chat(
-            messages=final_messages,
+        response_format = build_response_format(
+            schema,
+            json_object_only=is_deepseek_endpoint(self.url),
+        )
+        raw_json, reasoning_str = self.chat(
+            messages=messages,
             kwargs={"response_format": response_format},
         )
         parsed = parse_json_output(raw_json)
@@ -226,7 +227,7 @@ class LLMClient:
                 call_type="json_output",
                 model=self.api_model,
                 endpoint=f"{self.url}/chat/completions",
-                messages=final_messages,
+                messages=messages,
                 kwargs={"response_format": response_format},
                 response=raw_json,
                 reasoning=reasoning_str,

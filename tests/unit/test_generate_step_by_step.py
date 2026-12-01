@@ -30,7 +30,8 @@ class TestParseArgs:
         assert args.num_datapoints == 100
         assert args.num_actions == 1
         assert args.output == "step_by_step_datapoints.jsonl"
-        assert args.model == "minimax/minimax-m2.7"
+        assert args.model == "deepseek-flash"
+        assert args.thinking is False
 
     def test_parse_args_custom_values(self):
         """Test custom argument values."""
