@@ -1,0 +1,497 @@
+{
+ "method_version": "v1.4",
+ "multistep_root": "~/Code/CEMIG_NLP/multistep-tool",
+ "runs_dir": "runs/v1",
+ "teacher": {
+  "base_url": "http://127.0.0.1:8080/v1",
+  "model": null,
+  "options": {},
+  "plan": {
+   "temperature": 0.7,
+   "max_tokens": 8000
+  },
+  "text": {
+   "temperature": 0.8,
+   "max_tokens": 3000,
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   }
+  },
+  "rollout": {
+   "max_tokens": 8000
+  }
+ },
+ "probe": {
+  "seed": 0,
+  "rounds": 4,
+  "max_recipe_calls": 40,
+  "candidates_per_param": 3,
+  "fixtures": [
+   "normal",
+   "compact",
+   "skewed"
+  ],
+  "max_seconds": 900
+ },
+ "conglomerates": {
+  "menu_cap": 40,
+  "always_on_max": 5,
+  "always_on_min_units": 2,
+  "small_env_max": 40,
+  "min_size": 8,
+  "dedupe_jaccard": 0.5,
+  "min_reachability": 0.7,
+  "min_write_coverage": 0.85,
+  "min_edge_weight": 0.12,
+  "target_size": 24,
+  "skip_covered": 0.6,
+  "min_new_share": 0.4
+ },
+ "envs": {
+  "a015_zulip": {
+   "role": "messaging",
+   "flows": "zulip_flows",
+   "group": "bfcl"
+  },
+  "a023_jira": {
+   "role": "tickets",
+   "flows": "jira_flows",
+   "group": "bfcl"
+  },
+  "a003_smartcar": {
+   "role": "vehicle",
+   "flows": null,
+   "group": "bfcl"
+  },
+  "a014_nextcloud": {
+   "role": "files",
+   "flows": "nextcloud_flows",
+   "group": "bfcl"
+  },
+  "alpaca": {
+   "role": "trading",
+   "flows": "alpaca_flows",
+   "group": "bfcl"
+  },
+  "a016_duffel": {
+   "role": "travel",
+   "flows": "duffel_flows",
+   "group": "bfcl"
+  },
+  "a018_medusa": {
+   "role": "retail",
+   "flows": "medusa_flows",
+   "group": "tau2"
+  },
+  "a013_mem0": {
+   "role": "memory_vector",
+   "flows": "mem0_flows",
+   "group": "bfcl"
+  },
+  "a012_letta": {
+   "role": "memory_recursive_kv",
+   "flows": "letta_flows",
+   "group": "bfcl"
+  },
+  "a031_redis": {
+   "role": "memory_kv",
+   "flows": null,
+   "group": "bfcl",
+   "entity_ids": {
+    "key": {
+     "keep": "^0/",
+     "strip": "^0/"
+    }
+   }
+  },
+  "a005_tavily": {
+   "role": "web_search",
+   "flows": null,
+   "group": "bfcl"
+  },
+  "a026_column": {
+   "role": "banking_time_driven",
+   "flows": null,
+   "group": "tau2"
+  },
+  "a008_exa": {
+   "role": "web_search",
+   "flows": null,
+   "group": "bfcl"
+  },
+  "a027_firecrawl": {
+   "role": "web_fetch",
+   "flows": null,
+   "group": "bfcl"
+  },
+  "n122_sms77": {
+   "role": "messaging_sms",
+   "flows": null,
+   "group": "bfcl",
+   "body_errors": "[2-9]\\d\\d"
+  },
+  "a017_mastodon": {
+   "role": "social",
+   "flows": "mastodon_flows",
+   "group": "bfcl"
+  },
+  "a036_bluesky": {
+   "role": "social",
+   "flows": null,
+   "group": "bfcl",
+   "omit": [
+    "authorization"
+   ],
+   "hidden": {
+    "authorization": null,
+    "_anonymous": null,
+    "atproto_proxy": null,
+    "atproto_accept_labelers": null
+   }
+  },
+  "a019_zammad": {
+   "role": "tickets",
+   "flows": null,
+   "group": "bfcl"
+  },
+  "a028_alpaca_broker": {
+   "role": "trading_broker",
+   "flows": null,
+   "group": "bfcl"
+  },
+  "a006_stripe": {
+   "role": "payments_travel",
+   "flows": "stripe_flows",
+   "group": "bfcl"
+  },
+  "n045_currency_exchange": {
+   "role": "currency_reader",
+   "flows": null,
+   "group": "bfcl"
+  },
+  "a029_tesla_fleet": {
+   "role": "vehicle",
+   "flows": null,
+   "group": "bfcl",
+   "omit": [
+    "access_token",
+    "region"
+   ],
+   "prefer": {
+    "vin": [
+     "LRW3E1EA6PC831384"
+    ],
+    "vehicle": [
+     "LRW3E1EA6PC831384"
+    ]
+   },
+   "hidden": {
+    "access_token": null,
+    "region": null
+   }
+  },
+  "a020_seafile": {
+   "role": "files",
+   "flows": "seafile_flows",
+   "group": "bfcl"
+  },
+  "a004_drive": {
+   "role": "files",
+   "flows": "drive_flows",
+   "group": "bfcl"
+  },
+  "a009_box": {
+   "role": "files",
+   "flows": "box_flows",
+   "group": "bfcl"
+  },
+  "a002_mathjs": {
+   "role": "math_reader",
+   "flows": null,
+   "group": "bfcl"
+  },
+  "a001_newton": {
+   "role": "math_reader",
+   "flows": null,
+   "group": "bfcl"
+  },
+  "a025_shippo": {
+   "role": "shipping",
+   "flows": null,
+   "group": "tau2"
+  },
+  "n068_flightera": {
+   "role": "flight_status_reader",
+   "flows": null,
+   "group": "tau2"
+  },
+  "bunq_banking": {
+   "role": "banking",
+   "flows": null,
+   "group": "tau2",
+   "aliases": {
+    "xbunqclientauthentication": "session"
+   },
+   "hidden": {
+    "User-Agent": "assistant",
+    "Cache-Control": "no-cache",
+    "X-Bunq-Client-Authentication": {
+     "table": "sessions",
+     "index": 0
+    },
+    "X-Bunq-Language": null,
+    "X-Bunq-Region": null,
+    "X-Bunq-Client-Request-Id": null,
+    "X-Bunq-Geolocation": null,
+    "X-Bunq-Client-Signature": null
+   },
+   "prefer": {
+    "user": [
+     "3001"
+    ],
+    "monetaryaccount": [
+     "3003"
+    ],
+    "session": [
+     "b3e9f4b082309f311dbc1fedb5be03eb92599f7fa89a924ec93f71fa7ed0c014"
+    ]
+   }
+  },
+  "plaid": {
+   "role": "banking_aggregator",
+   "flows": "plaid_flows",
+   "group": "tau2"
+  },
+  "a011_tmforum": {
+   "role": "telecom_agent_side",
+   "flows": null,
+   "group": "tau2"
+  },
+  "zuora_billing": {
+   "role": "billing",
+   "flows": null,
+   "group": "tau2"
+  },
+  "a035_1nce_iot": {
+   "role": "telecom_sim",
+   "flows": null,
+   "group": "tau2"
+  },
+  "a032_android_management": {
+   "role": "telecom_device",
+   "flows": null,
+   "group": "tau2"
+  },
+  "a033_appium_android": {
+   "role": "telecom_device",
+   "flows": null,
+   "group": "tau2"
+  },
+  "a034_mobilerun": {
+   "role": "telecom_device",
+   "flows": null,
+   "group": "tau2",
+   "prefer": {
+    "device": [
+     "682a686a-e3c1-4bc9-baee-cf73da2a5c08",
+     "81bd2b9b-8f98-4fbe-8048-d5400b05609c"
+    ]
+   }
+  },
+  "a030_docker_engine": {
+   "role": "devops",
+   "flows": null,
+   "group": "general"
+  },
+  "digitalocean_platform": {
+   "role": "cloud",
+   "flows": null,
+   "group": "general"
+  },
+  "e039_rebilly_current": {
+   "role": "billing",
+   "flows": null,
+   "group": "general"
+  },
+  "n081_spotify_read": {
+   "role": "music",
+   "flows": null,
+   "group": "general"
+  },
+  "l003_fiction_fandom": {
+   "role": "fiction",
+   "flows": "l003_flows",
+   "group": "general"
+  },
+  "e017_near_country_cities_listings": {
+   "role": "geo_reader",
+   "flows": null,
+   "group": "general"
+  },
+  "n125_personio_hr": {
+   "role": "hr",
+   "flows": null,
+   "group": "general"
+  },
+  "stackexchange_qa": {
+   "role": "qa_forum",
+   "flows": null,
+   "group": "general",
+   "fixed": {
+    "site": "travel"
+   }
+  },
+  "e072_forecast_hourly_conditions": {
+   "role": "extra",
+   "flows": null,
+   "group": "general"
+  },
+  "spoonacular_kitchen": {
+   "role": "extra",
+   "flows": null,
+   "group": "general"
+  },
+  "l013_scholarly": {
+   "role": "extra",
+   "flows": null,
+   "group": "general"
+  },
+  "fec_campaign_finance": {
+   "role": "extra",
+   "flows": null,
+   "group": "general"
+  },
+  "e042_trakt_tv": {
+   "role": "extra",
+   "flows": null,
+   "group": "general"
+  },
+  "e048_contacts_rotation_contact": {
+   "role": "extra",
+   "flows": null,
+   "group": "general"
+  },
+  "e038_guardduty_members_account": {
+   "role": "extra",
+   "flows": null,
+   "group": "general"
+  },
+  "e032_customer_profiles_object": {
+   "role": "extra",
+   "flows": null,
+   "group": "general"
+  },
+  "e055_apache_check_clear": {
+   "role": "extra",
+   "flows": null,
+   "group": "general"
+  },
+  "e045_appconfig_configuration_profile": {
+   "role": "extra",
+   "flows": null,
+   "group": "general"
+  },
+  "e034_codepipeline": {
+   "role": "extra",
+   "flows": null,
+   "group": "general"
+  },
+  "e061_task_activity_datapipeline": {
+   "role": "extra",
+   "flows": null,
+   "group": "general"
+  },
+  "n062_viator_tours": {
+   "role": "extra",
+   "flows": null,
+   "group": "general"
+  },
+  "n131_rushtranslate": {
+   "role": "extra",
+   "flows": null,
+   "group": "general"
+  },
+  "n128_company_registry": {
+   "role": "extra",
+   "flows": null,
+   "group": "general",
+   "fixed": {
+    "api_key": "6f3b1c2a-9d4e-4b7a-8c15-2e0f7a3d9b41"
+   },
+   "hidden": {
+    "api_key": "6f3b1c2a-9d4e-4b7a-8c15-2e0f7a3d9b41"
+   }
+  },
+  "twelve_data_markets": {
+   "role": "extra",
+   "flows": null,
+   "group": "general",
+   "fixed": {
+    "interval": "1day",
+    "symbol": "AAPL"
+   }
+  },
+  "n009_azure_personalizer": {
+   "role": "extra",
+   "flows": null,
+   "group": "general"
+  }
+ },
+ "generation": {
+  "long_context_min_chars": 8000,
+  "large_result_bytes": 3000,
+  "axes": {
+   "chance": {
+    "withheld": 0.15,
+    "tool_unavailable": 0.12,
+    "no_call_turn": 0.08,
+    "large_results": 0.25,
+    "failure": 0.18,
+    "strip_enums": 0.3
+   },
+   "depth": [
+    [
+     2,
+     3,
+     0.25
+    ],
+    [
+     4,
+     6,
+     0.45
+    ],
+    [
+     7,
+     9,
+     0.3
+    ]
+   ],
+   "menu": {
+    "base": 0.45,
+    "distractors": 0.4,
+    "subset": 0.15
+   },
+   "disclosure": {
+    "gradual": 0.7,
+    "upfront": 0.3
+   }
+  }
+ },
+ "arms": {
+  "A": {
+   "clusters": "conglomerates",
+   "tools": "all",
+   "graph_info": true
+  },
+  "B": {
+   "clusters": "conglomerates_free",
+   "tools": "callable",
+   "graph_info": false
+  },
+  "C": {
+   "clusters": "conglomerates_free",
+   "tools": "all",
+   "graph_info": false
+  }
+ }
+}

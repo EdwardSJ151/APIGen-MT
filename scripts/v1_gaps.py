@@ -1,0 +1,108 @@
+"""Gap ledger: every tool of every v1 env that is still unreachable after the probe, repair and hand pass, sorted by why.
+
+    python scripts/v1_gaps.py            writes runs/v1/ENV_GAPS.json and runs/v1/ENV_GAPS.md
+
+Classes (from the tool's last error and its description; the notes in runs/v1/ENV_DEFECTS.md carry the detail):
+  env_bug   the env itself fails: a Python/Ruby exception text leaks, a schema contradicts the handler, an id is never exposed, a list is empty by design of the world
+  gated     the real product refuses it too: plan, feature, permission, removed endpoint, recorded answer of an unconfigured system, one-only limits
+  ours      not yet reached: an argument, id or state we did not build (a hand pass or a repair would still find it)
+"""
+import json
+import re
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "src"))
+from v1_envs import load_config  # noqa: E402
+
+BUG = re.compile(r"KeyError|TypeError|AttributeError|IndexError|ValueError|NameError|OutOfMemory|Traceback|undefined method|NoMethodError|NoneType|object of type|internal server error|unexpected error", re.I)
+GATED = re.compile(r"not enabled|is not available|not available|requires? (a )?(paid|upgrade|plan|subscription|pro|premium|professional|enterprise)|professional edition|pro edition|upgrade|forbidden|not authori[sz]ed|unauthori[sz]ed|permission|no longer (available|supported)|not supported|not configured|not set up|not modelled|feature (is )?(disabled|unavailable)|disabled|recorded answer|already (exists|installed|in use|taken|following)|only one|maximum|quota|limit reached|insufficient|gateway not|sandbox|test mode|testmode|livemode|connect|not a swarm|not part of|not implemented|has not yet been implemented|cannot be (changed|deleted|extended)|only the .* can|no (data|results|such) |is not a webview|webview|emulator|no alert|not found in this account|refus", re.I)
+
+
+TOOLS = json.loads((REPO / "configs/v1_gap_tools.json").read_text()) if (REPO / "configs/v1_gap_tools.json").exists() else {}
+RULES = json.loads((REPO / "configs/v1_gap_rules.json").read_text()) if (REPO / "configs/v1_gap_rules.json").exists() else {}
+
+
+def classify(name, tool, description, env_id=""):
+    error = (tool.get("error_sample") or "")
+    if name in TOOLS.get(env_id, {}):
+        entry = TOOLS[env_id][name]
+        return entry["class"], entry["why"]
+    for pattern, klass, why in RULES.get(env_id, []):
+        if re.search(pattern, error):
+            return klass, why
+    if BUG.search(error):
+        return "env_bug", "an exception text or an unexposed id leaks from the env"
+    if "Recorded answer of a system the feature is not set up on" in description:
+        return "gated", "the env's own description says the answer is a recording of a system the feature is not set up on"
+    if GATED.search(error):
+        return "gated", "the error says the product refuses it (plan, feature, permission, limit, state)"
+    return "ours", ""
+
+
+def main():
+    config = load_config()
+    recipes = json.loads((REPO / "configs/v1_recipes.json").read_text())
+    ledger = {}
+    for env_id in config["envs"]:
+        probe_path = REPO / "runs/v1/probe" / f"{env_id}.json"
+        if not probe_path.exists():
+            ledger[env_id] = {"missing_probe": True}
+            continue
+        probe = json.loads(probe_path.read_text())["tools"]
+        domain = json.loads((Path(__import__("os").environ.get("MULTISTEP_ROOT", "")) / "x").parent.joinpath("x").as_posix() and "{}") if False else {}
+        desc = {}
+        try:
+            from v1_envs import load_domain, multistep_root
+            desc = {t["name"]: t.get("description", "") for t in load_domain(multistep_root(config), env_id)["tools"]}
+        except Exception:
+            pass
+        stuck = [n for n, t in sorted(probe.items()) if not t["reachable"] and not t["plumbing"] and not t.get("deprecated")]
+        eligible = [n for n, t in probe.items() if not t["plumbing"] and not t.get("deprecated")]
+        groups = defaultdict(list)
+        reasons = {}
+        for n in stuck:
+            klass, why = classify(n, probe[n], desc.get(n, ""), env_id)
+            groups[klass].append(n)
+            if why:
+                reasons.setdefault(klass, set()).add(why)
+        ledger[env_id] = {
+            "eligible": len(eligible), "reachable": len(eligible) - len(stuck), "stuck": len(stuck),
+            "hand_recipes": len(recipes.get(env_id, {})),
+            "classes": {k: len(v) for k, v in groups.items()},
+            "why": {k: sorted(v) for k, v in reasons.items()},
+            "tools": {k: [{"tool": n, "error": (probe[n].get("error_sample") or "")[:140]} for n in v] for k, v in groups.items()},
+        }
+    (REPO / "runs/v1/ENV_GAPS.json").write_text(json.dumps(ledger, indent=1))
+    lines = ["# Env gaps: tools still unreachable after probe, repair and hand pass", "", "Generated by `python scripts/v1_gaps.py`. Classes: `env_bug` (the env fails), `gated` (the real product refuses too), `ours` (not yet reached). Detail and evidence per env: `runs/v1/ENV_DEFECTS.md`.", ""]
+    total = Counter()
+    lines.append("| env | eligible | reachable | stuck | env_bug | gated | ours |")
+    lines.append("|---|---|---|---|---|---|---|")
+    for env_id, row in ledger.items():
+        if row.get("missing_probe"):
+            lines.append(f"| {env_id} | no probe | | | | | |")
+            continue
+        c = row["classes"]
+        total.update(c)
+        lines.append(f"| {env_id} | {row['eligible']} | {row['reachable']} | {row['stuck']} | {c.get('env_bug', 0)} | {c.get('gated', 0)} | {c.get('ours', 0)} |")
+    lines.append(f"| **all** | | | {sum(total.values())} | {total['env_bug']} | {total['gated']} | {total['ours']} |")
+    lines.append("")
+    for env_id, row in ledger.items():
+        if row.get("missing_probe") or not row["stuck"]:
+            continue
+        lines.append(f"## {env_id}: {row['reachable']}/{row['eligible']} reachable")
+        for klass in ("env_bug", "ours", "gated"):
+            items = row["tools"].get(klass, [])
+            if not items:
+                continue
+            why = "; ".join(row.get("why", {}).get(klass, []))[:260]
+            lines.append(f"- **{klass}** ({len(items)})" + (f" [{why}]" if why else "") + ": " + "; ".join(f"`{i['tool']}` ({i['error'][:70]})" for i in items[:12]) + (f"; and {len(items) - 12} more" if len(items) > 12 else ""))
+        lines.append("")
+    (REPO / "runs/v1/ENV_GAPS.md").write_text("\n".join(lines))
+    print("\n".join(lines[:80]))
+
+
+if __name__ == "__main__":
+    main()

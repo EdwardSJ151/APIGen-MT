@@ -33,3 +33,7 @@ magnet_tool_extraction/*analysis*
 
 # Generated APIGen-MT datasets and verification records
 /runs/
+
+# local exports and lock files of the v1 generator
+/artifacts/
+configs/*.lock

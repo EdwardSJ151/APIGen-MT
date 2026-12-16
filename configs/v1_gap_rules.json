@@ -1,0 +1,203 @@
+{
+ "a014_nextcloud": [
+  [
+   "^$",
+   "gated",
+   "routes of apps a plain install does not set up answer an empty body from static/fixed.json (docs: overview.md)"
+  ]
+ ],
+ "a018_medusa": [
+  [
+   "Route not found|Cannot (GET|DELETE|POST|PUT)",
+   "gated",
+   "modules the shop does not configure (gift cards, store credit, translations, locales, views, property labels, search index) answer 'Cannot GET ...' as the server does (docs: overview.md)"
+  ]
+ ],
+ "a023_jira": [
+  [
+   "Only apps can access|App with key|Atlassian-Transfer-Id|^$",
+   "gated",
+   "Connect/Forge-only APIs and free-plan refusals, measured (comments in the env code)"
+  ]
+ ],
+ "a031_redis": [
+  [
+   "NOSCRIPT|NOTBUSY|DUMP payload|ERR Invalid command specified|ERR not found",
+   "gated",
+   "needs scripts, replicas or modules a standalone server does not hold"
+  ]
+ ],
+ "a016_duffel": [
+  [
+   "resource you are trying to access does not exist",
+   "gated",
+   "airline-initiated changes, cars, stays, upsells and services are empty on the test account (docs: overview.md limits)"
+  ]
+ ],
+ "alpaca": [
+  [
+   "^Not Found$|endpoint not found|Subscription does not permit|subscription does not permit",
+   "gated",
+   "locates, tokenization, wallets answer 404 on a paper account; fixed income, logos and European feeds are plan-gated (docs)"
+  ]
+ ],
+ "a012_letta": [
+  [
+   "MCP server .* not found|An unknown error occurred|requires message embedding|Message search requires|job_id|file_id|Invalid job ID",
+   "gated",
+   "MCP servers by URL, batches, jobs and message search need a model provider, Turbopuffer or ClickHouse the stub model does not have (docs: overview.md)"
+  ]
+ ],
+ "a026_column": [
+  [
+   "Daily summary report not found|reporting time zone|Entity is not a business",
+   "gated",
+   "platform features off or entity kinds the world does not hold (docs)"
+  ]
+ ],
+ "a009_box": [
+  [
+   "^Not found$|^Not Found$|Legal Hold feature|Authorization Failed|The requested ID does not exist|Bad Request|^$",
+   "gated",
+   "operations the free developer plan does not include answer the live refusals (102 routes; docs: overview.md)"
+  ]
+ ],
+ "a017_mastodon": [
+  [
+   "^$|This action is not allowed|^Not Found$|only available to the application|Record not found",
+   "gated",
+   "collections (experimental, off), streaming, trends, translation, admin queues and client-credential-only routes (docs: overview.md limits)"
+  ]
+ ],
+ "a019_zammad": [
+  [
+   "Couldn't find Channel|invalid api token|Only session based authentication|raw copy available|The required parameter 'area' is missing",
+   "gated",
+   "channels the world does not hold, network-bound channels, session-only routes, articles without a raw copy (docs: overview.md)"
+  ]
+ ],
+ "a029_tesla_fleet": [
+  [
+   "invalid_command|Access denied|User does not have access|invalid_request|invalid_resource",
+   "gated",
+   "commands the Vehicle Command Proxy does not know, partner-token refusals (docs: overview.md)"
+  ]
+ ],
+ "a020_seafile": [
+  [
+   "progress not found|email service is not properly configured|Page unavailable",
+   "gated",
+   "Community Edition: no mail service, async progress is not kept (docs)"
+  ]
+ ],
+ "a004_drive": [
+  [
+   "AccessProposal not found",
+   "gated",
+   "access proposals have no creation path in the API"
+  ]
+ ],
+ "a025_shippo": [
+  [
+   "not a valid carrier name",
+   "gated",
+   "carrier registration is refused as live (docs: known limits)"
+  ]
+ ],
+ "bunq_banking": [
+  [
+   "Object not found|BunqMeFundraiser|BunqMeTabResultResponse|Authentication token not found|client public key|merchant-transactionID",
+   "gated",
+   "features with no data in the world (fundraisers, mastercard actions, ideal/sofort merchants, rewards, invoices), card activation codes no call returns, and the handshake calls (see ENV_OBSERVATIONS.md)"
+  ],
+  [
+   "with id \"\\d+\" not found",
+   "env_bug",
+   "the read-by-id tools answer not found for every id tried, including the ids of the world's own rows (schedules 3366, invoices 4371, share invites 3768, whitelist 3806 tested 2026-12-14): the world holds those rows under a table these tools do not read, or no rows of that kind (ENV_DEFECTS.md, bunq)"
+  ]
+ ],
+ "plaid": [
+  [
+   "issue not found|webhook must be a valid URL string|not yet ready|not in the right format|account_ids_to_exclude|missing: asset_report_token|invalid format",
+   "gated",
+   "issues are empty in the sandbox; asset reports need three refused reads first, which a recipe cannot hold (docs)"
+  ]
+ ],
+ "a011_tmforum": [
+  [
+   "IntentReport with id|ClosedLoopActivity with id|UsageConsumptionReport with id|GeographicSubAddress with id|LoyaltyBurn with id|LoyaltyEarn with id|PerformanceIndicatorGroupSpecification with id",
+   "env_bug",
+   "the world holds objects without an id, or lists that are empty, so no id can be passed (ENV_DEFECTS.md, TM Forum)"
+  ]
+ ],
+ "zuora_billing": [
+  [
+   "Cannot find the parts|Only an electronic payment has a gateway state|run_workflow",
+   "env_bug",
+   "world gaps found by the Zuora hand pass (ENV_DEFECTS.md)"
+  ]
+ ],
+ "a030_docker_engine": [
+  [
+   "not websocket protocol|invalid ListenAddr|cluster volumes|unexpected EOF",
+   "gated",
+   "swarm family and websocket attach on a non-swarm engine (docs)"
+  ]
+ ],
+ "e072_forecast_hourly_conditions": [
+  [
+   "holds no answer for this request|not found",
+   "gated",
+   "the snapshot answers only the requests it recorded (docs: overview.md)"
+  ]
+ ],
+ "e038_guardduty_members_account": [
+  [
+   "no administrator account|expected boolean",
+   "gated",
+   "the world already holds the detector and its administrator state"
+  ]
+ ],
+ "e034_codepipeline": [
+  [
+   "PollForJobs is valid only|PollForThirdPartyJobs is valid only",
+   "gated",
+   "polling is valid only for the owner of the action type"
+  ]
+ ],
+ "a006_stripe": [
+  [
+   "Unrecognized request URL|Some fields in the request were invalid",
+   "gated",
+   "Connect, Treasury, Issuing and v2 surfaces the test account does not have"
+  ]
+ ],
+ "l003_fiction_fandom": [
+  [
+   "could not be found|Not permitted",
+   "gated",
+   "Kitsu linked accounts and bulk entries are not offered (docs: known limits)"
+  ]
+ ],
+ "stackexchange_qa": [
+  [
+   "Voting down requires|Only collective admins|no method found with this name|sufficient permissions",
+   "gated",
+   "a reputation or role the signed-in user does not have (101 reputation on travel; downvotes need 125), collective-admin only routes, and methods the real API lacks (docs: overview.md)"
+  ]
+ ],
+ "a028_alpaca_broker": [
+  [
+   "options are not enabled|us_option is not enabled|not configured for trading limits|provided ledger_id is invalid",
+   "gated",
+   "options and trading limits are not enabled for the correspondent; the JIT ledger list is empty in the world (docs: overview.md)"
+  ]
+ ],
+ "a033_appium_android": [
+  [
+   "not yet been implemented|No alert is present|webview|web view|NFC|emulator|gst-inspect|does not exist or is not accessible|no such element|not running",
+   "gated",
+   "driver or emulator limits: unimplemented W3C methods, no alert or web view, no NFC, no gst, no apk on the device, no focused element (docs: overview.md)"
+  ]
+ ]
+}

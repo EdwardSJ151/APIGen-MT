@@ -1,0 +1,405 @@
+"""Driver of the v1 generation system.
+
+    python src/v1_cli.py probe --all
+    python src/v1_cli.py conglomerates --all
+    python src/v1_cli.py generate --family mt_state --arm A --env a015_zulip --count 20 --out runs/v1/gen/A
+    python src/v1_cli.py generate --family single_turn --kind parallel --env a023_jira --count 20 --out runs/v1/smoke
+    python src/v1_cli.py generate --family mt_state --combo a023_jira+a016_duffel --count 10 --out runs/v1/smoke
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import hashlib
+import json
+import random
+import re
+import sys
+import threading
+import time
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+if __package__:
+    from . import v1_acceptance as acceptance
+    from . import v1_arms as arms
+    from . import v1_axes as axes_module
+    from . import v1_blueprints as blueprints
+    from . import v1_construct as construct
+    from . import v1_families as families
+    from . import v1_memory as memory
+    from . import v1_web as web
+    from .v1_envs import load_config, multistep_root, worlds_of
+    from .v1_llm import Chat, TeacherUnavailable
+else:
+    import v1_acceptance as acceptance
+    import v1_arms as arms
+    import v1_axes as axes_module
+    import v1_blueprints as blueprints
+    import v1_construct as construct
+    import v1_families as families
+    import v1_memory as memory
+    import v1_web as web
+    from v1_envs import load_config, multistep_root, worlds_of
+    from v1_llm import Chat, TeacherUnavailable
+
+RUNS = Path(__file__).resolve().parents[1]
+ATTEMPTS = 3
+
+
+DEPS_FILES = {"probe": "probe.json", "conglomerates": "conglomerates.json", "conglomerates_free": "conglomerates_free.json", "deps": "deps.json"}
+
+
+def load_stage(config, name):
+    """The probe records, the conglomerates (graph-aware or graph-free) or the dependency graphs of every env. In order: artifacts/v1 (a local export),
+    the working folder runs/v1, and the committed `envs/<env>/deps/` of the env repo, which is what a fresh clone has."""
+    artifacts = RUNS / "artifacts" / "v1"
+    files = {"probe": "probe.json", "conglomerates": "conglomerates.json", "deps": "deps.json"}.get(name)
+    if files and (artifacts / "MANIFEST.json").exists():
+        return {e: json.loads((artifacts / e / files).read_text()) for e in config["envs"] if (artifacts / e / files).exists()}
+    folder = RUNS / config["runs_dir"] / name
+    if folder.is_dir() and any(folder.glob("*.json")):
+        return {p.stem: json.loads(p.read_text()) for p in sorted(folder.glob("*.json"))}
+    deps = multistep_root(config) / "envs"
+    return {e: json.loads((deps / e / "deps" / DEPS_FILES[name]).read_text()) for e in config["envs"] if (deps / e / "deps" / DEPS_FILES[name]).exists()}
+
+
+def seed_of(*parts):
+    return int(hashlib.sha256(":".join(map(str, parts)).encode()).hexdigest()[:8], 16)
+
+
+def text_key(bp):
+    return hashlib.sha1(re.sub(r"[^a-z0-9]+", " ", " ".join(t["user_text"] for t in bp["turns"]).lower()).encode()).hexdigest()
+
+
+class Output:
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.Lock()
+        self.seen = set()
+        for line in (self.folder / "episodes.jsonl").read_text().splitlines() if (self.folder / "episodes.jsonl").exists() else []:
+            self.seen.add(json.loads(line)["text_key"])
+        self.stats = Counter()
+
+    def write(self, name, record):
+        with self.lock:
+            with (self.folder / name).open("a") as handle:
+                handle.write(json.dumps(record, default=str) + "\n")
+
+    def duplicate(self, key):
+        with self.lock:
+            if key in self.seen:
+                return True
+            self.seen.add(key)
+            return False
+
+    def count(self, key):
+        with self.lock:
+            self.stats[key] += 1
+
+
+def teacher_options(config, name):
+    teacher = config["teacher"]
+    return {**teacher.get("options", {}), **teacher.get(name, {})}
+
+
+def shorten(node, strings=300, items=30):
+    """The same structure with long strings and lists cut, so it stays valid JSON."""
+    if isinstance(node, str):
+        return node if len(node) <= strings else node[:strings] + "…"
+    if isinstance(node, (list, tuple)):
+        return [shorten(n, strings, items) for n in node[:items]]
+    if isinstance(node, dict):
+        return {str(k): shorten(v, strings, items) for k, v in node.items()}
+    return node
+
+
+def debug_of(bp, episode):
+    """What the teacher did next to what was expected, short enough to read in a rejection record."""
+    if episode is None:
+        return None
+    expected = [[t["user_text"][:140], t["expected_behavior"], [[c["tool"], c.get("resolved_args", c["args"])] for c in t["expected_calls"]]] for t in bp["turns"]]
+    if "proposed" in episode:
+        did = [[c["tool"], c["arguments"]] for c in episode["proposed"]]
+    else:
+        did = [[c["turn"], c["tool"], c["arguments"], c["result"].get("ok")] for c in episode.get("calls", [])]
+    text = [t["final_text"][:160] for t in episode.get("turns", [])]
+    return shorten({"expected": expected, "did": did, "replies": text})
+
+
+def solve(chat, root, config, bp, out, tags, probes=None):
+    """Teacher attempts on a blueprint; returns True when one passes every check."""
+    last, episode = None, None
+    for attempt in range(1, ATTEMPTS + 1):
+        options = {**teacher_options(config, "rollout"), "temperature": 0.6 + 0.15 * (attempt - 1)}
+        try:
+            if bp["family"] in ("single_turn", "abstention"):
+                episode = acceptance.rollout_calls(chat, root, bp, options)
+                verdict = acceptance.score_calls(bp, episode)
+            else:
+                episode = acceptance.rollout(chat, root, bp, options, volatile_kinds=blueprints.volatile_of(probes, bp) if probes else None)
+                verdict = acceptance.score(bp, episode)
+        except TeacherUnavailable:
+            raise
+        except Exception as error:  # a crash in one rollout must not stop the run; it is a rejection with its cause
+            last = {"error": f"{type(error).__name__}: {error}"}
+            continue
+        last = verdict
+        if verdict["ok"]:
+            tags = {**tags, "failed_calls": failed_calls(episode)}
+            out.write("episodes.jsonl", {"id": bp["id"], "text_key": text_key(bp), "tags": tags, "attempt": attempt, "teacher": chat.model,
+                                         "blueprint": bp, "episode": episode, "verdict": verdict})
+            out.count(f"accepted/{tags['family']}/{tags['variant']}")
+            return True
+    out.write("rejections.jsonl", {"stage": "rollout", "tags": tags, "blueprint_id": bp["id"], "verdict": last, "debug": debug_of(bp, episode)})
+    out.count(f"rejected_rollout/{tags['family']}/{tags['variant']}")
+    return False
+
+
+def failed_calls(episode):
+    return sum(1 for c in episode.get("calls", []) if not c["result"].get("ok"))
+
+
+def tags_of(bp, kind=None):
+    return {"family": bp["family"], "variant": bp.get("variant_kind") or kind or "base", "envs": [e["env_id"] for e in bp["envs"]],
+            "conglomerates": [e["conglomerate_id"] for e in bp["envs"]], "menu_policy": bp["menu_policy"], "persona": bp["persona"],
+            "turns": len(bp["turns"]), "calls": sum(len(t["expected_calls"]) for t in bp["turns"]),
+            "worlds": {e["env_id"]: e["fixture"] for e in bp["envs"]}, "combo": bp.get("provenance", {}).get("combo", False), "coupled": bp.get("provenance", {}).get("coupled", False)}
+
+
+TRANSFORM_ORDER = ("withheld", "tool_unavailable", "no_call_turn")
+
+
+def apply_transforms(chat, root, config, probes, bp, axes, rng, out):
+    """The drawn transforms applied to a validated base, in a fixed order, then one reference run. Returns the one blueprint to keep, or None when a
+    drawn transform cannot apply or the result does not replay (counted and written to rejections.jsonl). The base is never kept next to it."""
+    options = teacher_options(config, "text")
+    builders = {"withheld": lambda b: construct.miss_param_variant(chat, b, rng, options),
+                "tool_unavailable": lambda b: blueprints.miss_func_variant(b, rng),
+                "no_call_turn": lambda b: construct.answerable_turn(chat, b, rng, options)}
+    current = bp
+    for name in TRANSFORM_ORDER:
+        if not axes.get(name):
+            continue
+        made = builders[name](current)
+        if made is None:
+            out.write("rejections.jsonl", {"stage": "transform", "transform": name, "blueprint_id": bp["id"], "reason": "no candidate"})
+            out.count(f"rejected_transform/{name}")
+            return None
+        current = made
+    if axes.get("strip_enums"):
+        current = {**current, "strip_enums": True}
+    if current is bp:
+        return bp
+    checked, error = blueprints.reference_run(root, current, blueprints.drift_mode(probes, current), blueprints.volatile_of(probes, current))
+    if error:
+        out.write("rejections.jsonl", {"stage": "transform_reference", "blueprint_id": current["id"], "reason": error[:300]})
+        out.count("rejected_transform/reference")
+        return None
+    checked["variant_of"] = None
+    checked["variant_kind"] = "+".join(axes_module.perturbed(axes)) or None
+    checked["provenance"] = {**bp.get("provenance", {})}
+    return checked
+
+
+def arm_context(config, probes, name, runs=RUNS):
+    """What an arm uses: its clusters (graph-aware or graph-free; for B only callable tools, topped up to the old sizes), whether the skeletons
+    of the graph go into the plan, and the d4 graphs."""
+    setting = config["arms"][name]
+    congs = load_stage(config, setting["clusters"])
+    if setting["tools"] == "callable":
+        for env_id, record in congs.items():
+            allowed = arms.load_callable(runs / config["runs_dir"], env_id, multistep_root(config))
+            record["conglomerates"] = arms.restrict(record["conglomerates"], allowed, probes[env_id], config["conglomerates"]["min_size"])
+    graphs = load_stage(config, "deps") if setting["graph_info"] else None
+    return {"name": name, "graph_info": setting["graph_info"], "congs": congs, "graphs": graphs}
+
+
+CORPUS = []
+
+
+def corpus_of(root):
+    if not CORPUS:
+        CORPUS.append(web.Corpus(root))
+    return CORPUS[0]
+
+
+def run_item(chat, root, config, probes, congs, args, item, out):
+    family, kind, envs, index = item
+    rng = random.Random(seed_of(args.seed, family, kind, "+".join(envs), index))
+    if family == "memory":
+        bp, reason = memory.construct_memory(chat, root, config, probes, congs, envs[0], rng, index, text_options=teacher_options(config, "text"))
+        if bp is None:
+            out.write("rejections.jsonl", {"stage": "construct", "family": family, "env": envs[0], "index": index, "reason": reason})
+            out.count("rejected_construct/memory")
+        elif not out.duplicate(text_key(bp)):
+            solve(chat, root, config, bp, out, tags_of(bp, kind))
+        return
+    if family == "web_search":
+        bp, reason = web.construct_web(chat, root, config, corpus_of(root), rng, index, text_options=teacher_options(config, "text"))
+        if bp is None:
+            out.write("rejections.jsonl", {"stage": "construct", "family": family, "index": index, "reason": reason})
+            out.count("rejected_construct/web_search")
+        elif not out.duplicate(text_key(bp)):
+            solve(chat, root, config, bp, out, tags_of(bp, kind))
+        return
+    if family == "mt_state":
+        run_mt_state(chat, root, config, probes, args, envs, index, rng, out)
+        return
+    siblings = {e: congs[e]["conglomerates"] for e in envs}
+    chosen = []
+    for env_id in envs:
+        pool = [c for c in siblings[env_id] if "single_turn" in c["families"]]
+        if not pool:
+            out.count(f"no_conglomerate/{env_id}")
+            return
+        chosen.append(rng.choices(pool, weights=[c["weight"] for c in pool])[0])
+    try:
+        others = [c for e, cs in congs.items() if e != envs[0] for c in cs["conglomerates"] if "single_turn" in c["families"]]
+        other = rng.choice(others) if others else None
+        bp, reason = families.construct_single(chat, root, config, probes, chosen[0], other, rng, index, kind, text_options=teacher_options(config, "text"))
+    except TeacherUnavailable:
+        raise
+    except Exception as error:
+        bp, reason = None, f"crash {type(error).__name__}: {error}"
+    if bp is None:
+        out.write("rejections.jsonl", {"stage": "construct", "family": family, "kind": kind, "envs": envs, "index": index, "reason": reason})
+        out.count(f"rejected_construct/{family}/{kind}")
+        return
+    if blueprints.validate(bp):
+        out.write("rejections.jsonl", {"stage": "validate", "blueprint_id": bp["id"], "reason": blueprints.validate(bp)})
+        out.count(f"rejected_validate/{family}/{kind}")
+        return
+    if out.duplicate(text_key(bp)):
+        out.count("duplicate")
+        return
+    solve(chat, root, config, bp, out, tags_of(bp, kind), probes)
+
+
+def run_mt_state(chat, root, config, probes, args, envs, index, rng, out):
+    """One multi-turn episode: draw the axes, build the base for the axes that change the plan, apply the drawn transforms, keep that one."""
+    arm = args.arm
+    siblings = {e: arm["congs"][e]["conglomerates"] for e in envs}
+    chosen = []
+    for env_id in envs:
+        pool = [c for c in siblings[env_id] if "mt_state" in c["families"]]
+        for name, value in (args.force or {}).items():              # a forced axis (smoke test) is drawn only on clusters that can do it
+            if value is True and name in axes_module.BOOLEAN_AXES:
+                pool = [c for c in pool if axes_module.capabilities([c], probes)[name]]
+        if not pool:
+            out.count(f"no_conglomerate/{env_id}")
+            return
+        chosen.append(rng.choices(pool, weights=[c["weight"] for c in pool])[0])
+    axes_rng = random.Random(seed_of(args.seed, "axes", "+".join(envs), index))      # the same draws in every arm
+    axes = axes_module.draw(axes_rng, config, axes_module.capabilities(chosen, probes), force=args.force)
+    for name in axes["blocked"]:
+        out.count(f"axis_blocked/{name}")
+    if axes["large_results"]:
+        worlds = "skewed"
+    else:
+        worlds = {e: (rng.choice(worlds_of(root, e)) if args.worlds == "mix" else "normal") for e in envs}
+    try:
+        bp, reason = construct.construct_mt(chat, root, config, probes, chosen, siblings, rng, index, fixture=worlds, plan_options=teacher_options(config, "plan"),
+                                            text_options=teacher_options(config, "text"), axes=axes, graphs=arm["graphs"], graph_info=arm["graph_info"])
+        if bp is not None and axes["large_results"]:
+            total = sum(c["result_chars"] for t in bp["turns"] for c in t["expected_calls"])
+            if total < config["generation"]["long_context_min_chars"]:
+                bp, reason = None, f"large results too small ({total} chars)"
+        if bp is not None:
+            problems = blueprints.validate(bp)
+            if problems:
+                bp, reason = None, f"validate: {problems[:3]}"
+        if bp is not None:
+            bp = apply_transforms(chat, root, config, probes, bp, axes, rng, out)
+            reason = "transform"
+    except TeacherUnavailable:
+        raise
+    except Exception as error:
+        bp, reason = None, f"crash {type(error).__name__}: {error}"
+    if bp is None:
+        if reason != "transform":
+            out.write("rejections.jsonl", {"stage": "construct", "family": "mt_state", "arm": arm["name"], "envs": envs, "index": index, "axes": axes, "reason": reason})
+            out.count("rejected_construct/mt_state")
+        return
+    problems = blueprints.validate(bp)
+    if problems:
+        out.write("rejections.jsonl", {"stage": "validate", "blueprint_id": bp["id"], "reason": problems})
+        out.count("rejected_validate/mt_state")
+        return
+    if out.duplicate(text_key(bp)):
+        out.count("duplicate")
+        return
+    tags = {**tags_of(bp), "arm": arm["name"], "axes": axes, "perturbed": axes_module.perturbed(axes)}
+    solve(chat, root, config, bp, out, tags, probes)
+
+
+def main(argv=None):
+    # the Mem0 env's worker imports a module named `main`: run from a directory that has none (not the repo root)
+    os.chdir(Path(__file__).resolve().parent)
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("probe", "conglomerates"):
+        step = sub.add_parser(name)
+        step.add_argument("--env", action="append")
+        step.add_argument("--all", action="store_true")
+    gen = sub.add_parser("generate")
+    gen.add_argument("--family", required=True, choices=["mt_state", "single_turn", "abstention", "web_search", "memory"])
+    gen.add_argument("--kind", default=None)
+    gen.add_argument("--env", action="append")
+    gen.add_argument("--combo", action="append", help="two envs joined with +")
+    gen.add_argument("--count", type=int, default=10)
+    gen.add_argument("--workers", type=int, default=4)
+    gen.add_argument("--seed", type=int, default=0)
+    gen.add_argument("--out", required=True)
+    gen.add_argument("--arm", choices=["A", "B", "C"], default="A", help="mt_state only: A graph, B only tools callable on the seeded world, C all tools without the graph")
+    gen.add_argument("--force", help="mt_state only, JSON of axis values to force (a smoke test of every code path), e.g. '{\"failure\": true}'")
+    gen.add_argument("--worlds", choices=["mix", "normal"], default="mix", help="mix: each multi-turn blueprint picks one of the env's worlds; normal: always the default world")
+    gen.add_argument("--config")
+    options = parser.parse_args(argv)
+    if options.command == "probe":
+        import v1_probe  # noqa: PLC0415
+        v1_probe.main((["--all"] if options.all else []) + [x for e in options.env or [] for x in ("--env", e)])
+        return
+    if options.command == "conglomerates":
+        import v1_conglomerates  # noqa: PLC0415
+        v1_conglomerates.main((["--all"] if options.all else []) + [x for e in options.env or [] for x in ("--env", e)])
+        return
+    config = load_config(options.config)
+    root = multistep_root(config)
+    probes, congs = load_stage(config, "probe"), load_stage(config, "conglomerates")
+    options.force = json.loads(options.force) if options.force else None
+    if options.family == "mt_state":
+        options.arm = arm_context(config, probes, options.arm)
+        congs = options.arm["congs"]
+    teacher = config["teacher"]
+    chat = Chat(teacher["base_url"], teacher.get("model"))
+    print(f"teacher {chat.model}", flush=True)
+    out = Output(options.out)
+    groups = [[e] for e in options.env or []] + [c.split("+") for c in options.combo or []]
+    if options.family == "web_search":
+        groups = [["a005_tavily"]]
+    kinds = [options.kind] if options.kind else (list(families.SINGLE_KINDS) if options.family == "single_turn" else list(families.ABSTENTION_KINDS) if options.family == "abstention" else [None])
+    items = [(options.family, kinds[i % len(kinds)], envs, i) for envs in groups for i in range(options.count)]
+    started = time.time()
+
+    def guarded(item):
+        try:
+            run_item(chat, root, config, probes, congs, options, item, out)
+        except TeacherUnavailable as error:
+            print(f"teacher lost: {error}", file=sys.stderr, flush=True)
+            raise
+
+    with ThreadPoolExecutor(max_workers=options.workers) as pool:
+        list(pool.map(guarded, items))
+    summary = {"seconds": round(time.time() - started, 1), "teacher": chat.model, "calls": chat.calls, "completion_tokens": chat.completion_tokens,
+               "stats": dict(sorted(out.stats.items())), "method_version": config["method_version"]}
+    label = "-".join(filter(None, [options.family, options.kind, "+".join("+".join(g) for g in groups)]))[:80]
+    (Path(options.out) / f"summary-{label}.json").write_text(json.dumps(summary, indent=1))
+    print(json.dumps(summary, indent=1))
+
+
+if __name__ == "__main__":
+    main()

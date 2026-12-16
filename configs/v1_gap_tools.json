@@ -1,0 +1,1323 @@
+{
+ "a023_jira": {
+  "archive_project": {
+   "class": "gated",
+   "why": "projects.py:408-410 op_archiveProject always 403 'You cannot archive this project.'; docs/a023_jira/overview.md:19: 'The site behaves as a Jira Service Management site on the free plan; Premium-only, Atlassian Guard, app-only (Connect and Forge) and enterprise-template operations answer the refusal Jira gives' (project archiving is a paid-plan feature)",
+   "last_error": "You cannot archive this project."
+  },
+  "bulk_pin_unpin_projects_async": {
+   "class": "gated",
+   "why": "tool description: pins an issue panel added by a Forge app; envs/a023_jira/gated.py docstring: operations the site answers the same way whatever the state (app-only resources (Connect and Forge), Atlassian Guard, Enterprise project templates, app migration API) (gated.json: measured 500 NPE 'ForgePanelProjectPinRequest.getProjectList() is null'; the env answers it for any body, including projectLi",
+   "last_error": "Cannot invoke \"java.util.List.stream()\" because ... ForgePanelProjectPinRequest.getProjectList() is null"
+  },
+  "get_bulk_pin_status": {
+   "class": "gated",
+   "why": "Forge panel pin status of an app-added panel (tool description); envs/a023_jira/gated.py docstring: operations the site answers the same way whatever the state (app-only resources (Connect and Forge), Atlassian Guard, Enterprise project templates, app migration API) (answer is the fixed 400 'Invalid request content.' for any body)",
+   "last_error": "Invalid request content."
+  },
+  "cancel_task": {
+   "class": "gated",
+   "why": "tasks.py:43-46 op_cancelTask always 400 \"This task cant't be canceled.\" (measured: bare array for unknown and finished tasks); docs/a023_jira/overview.md:20: 'background tasks finish at once', so no task is ever cancellable",
+   "last_error": "[\"This task cant't be canceled.\"]"
+  },
+  "connect_to_forge_migration_fetch_task_resource_fetch_migration_task_get": {
+   "class": "gated",
+   "why": "gated.json ConnectToForgeMigrationFetchTaskResource.fetchMigrationTask_get: 404 'No migrated Forge module with given key is found'; envs/a023_jira/gated.py docstring: operations the site answers the same way whatever the state (app-only resources (Connect and Forge), Atlassian Guard, Enterprise project templates, app migration API)",
+   "last_error": "No migrated Forge module with given key is found"
+  },
+  "connect_to_forge_migration_task_submission_resource_submit_task_post": {
+   "class": "gated",
+   "why": "gated.json ConnectToForgeMigrationTaskSubmissionResource.submitTask_post 404; envs/a023_jira/gated.py docstring: operations the site answers the same way whatever the state (app-only resources (Connect and Forge), Atlassian Guard, Enterprise project templates, app migration API)",
+   "last_error": "No migrated Forge module with given key is found"
+  },
+  "create_issue_field_option": {
+   "class": "gated",
+   "why": "contexts.py:300-303 connect_field(): issue field options exist only for Connect-app select fields ('Field key ... is not valid') and the tool description says the operation only works for options added by Connect apps; the site has no such field (get_fields lists none)",
+   "last_error": "Field key 'Summary' is not valid"
+  },
+  "delete_issue_field_option": {
+   "class": "gated",
+   "why": "contexts.py:300-303 connect_field(): issue field options exist only for Connect-app select fields ('Field key ... is not valid') and the tool description says the operation only works for options added by Connect apps; the site has no such field (get_fields lists none)",
+   "last_error": "Field key 'Summary' is not valid"
+  },
+  "get_all_issue_field_options": {
+   "class": "gated",
+   "why": "contexts.py:300-303 connect_field(): issue field options exist only for Connect-app select fields ('Field key ... is not valid') and the tool description says the operation only works for options added by Connect apps; the site has no such field (get_fields lists none)",
+   "last_error": "Field key 'Summary' is not valid"
+  },
+  "get_issue_field_option": {
+   "class": "gated",
+   "why": "contexts.py:300-303 connect_field(): issue field options exist only for Connect-app select fields ('Field key ... is not valid') and the tool description says the operation only works for options added by Connect apps; the site has no such field (get_fields lists none)",
+   "last_error": "Field key 'Summary' is not valid"
+  },
+  "get_selectable_issue_field_options": {
+   "class": "gated",
+   "why": "contexts.py:300-303 connect_field(): issue field options exist only for Connect-app select fields ('Field key ... is not valid') and the tool description says the operation only works for options added by Connect apps; the site has no such field (get_fields lists none)",
+   "last_error": "Field key 'Summary' is not valid"
+  },
+  "get_visible_issue_field_options": {
+   "class": "gated",
+   "why": "contexts.py:300-303 connect_field(): issue field options exist only for Connect-app select fields ('Field key ... is not valid') and the tool description says the operation only works for options added by Connect apps; the site has no such field (get_fields lists none)",
+   "last_error": "Field key 'Summary' is not valid"
+  },
+  "replace_issue_field_option": {
+   "class": "gated",
+   "why": "contexts.py:300-303 connect_field(): issue field options exist only for Connect-app select fields ('Field key ... is not valid') and the tool description says the operation only works for options added by Connect apps; the site has no such field (get_fields lists none)",
+   "last_error": "Field key 'Summary' is not valid"
+  },
+  "update_issue_field_option": {
+   "class": "gated",
+   "why": "contexts.py:300-303 connect_field(): issue field options exist only for Connect-app select fields ('Field key ... is not valid') and the tool description says the operation only works for options added by Connect apps; the site has no such field (get_fields lists none)",
+   "last_error": "Field key 'Summary' is not valid"
+  },
+  "expand_attachment_for_humans": {
+   "class": "env_bug",
+   "why": "misc.py:220-222 op_expandAttachmentForHumans raises 409 'only an archive can be expanded' for every attachment; add_attachment with body [{name:'logs.zip',contentType:'application/zip'}] creates attachment 10000 but it is still refused (expand_attachment_for_machines on the same id answers entries [] / totalEntryCount 0), so no attachment can ever be an expandable archive",
+   "last_error": "409 (empty message)"
+  },
+  "get_audit_entries": {
+   "class": "gated",
+   "why": "gated.json getAuditEntries 403 'The invalid JQL audit log is available only on paid Jira plans'; docs/a023_jira/overview.md:19: 'The site behaves as a Jira Service Management site on the free plan; Premium-only, Atlassian Guard, app-only (Connect and Forge) and enterprise-template operations answer the refusal Jira gives'",
+   "last_error": "The invalid JQL audit log is available only on paid Jira plans"
+  },
+  "get_audit_records": {
+   "class": "gated",
+   "why": "gated.json getAuditRecords 403 \"Audit logs aren't available for this site as all of its Jira Cloud products are on Free plans.\"; docs/a023_jira/overview.md:19: 'The site behaves as a Jira Service Management site on the free plan; Premium-only, Atlassian Guard, app-only (Connect and Forge) and enterprise-template operations answer the refusal Jira gives'",
+   "last_error": "Audit logs aren't available for this site as all of its Jira Cloud products are on Free plans."
+  },
+  "get_custom_field_configuration": {
+   "class": "gated",
+   "why": "contexts.py:305-307 forge_field_missing(): 'Forge app fields (the site has none)'; tool description: only fields provided by Forge/Connect apps; gated.py OVERRIDES measured 'This API works only with fields provided by Forge apps.'",
+   "last_error": "Custom field with id 'Summary' doesn't exist."
+  },
+  "update_custom_field_configuration": {
+   "class": "gated",
+   "why": "contexts.py:305-307 forge_field_missing(): 'Forge app fields (the site has none)'; tool description: only fields provided by Forge/Connect apps; gated.py OVERRIDES measured 'This API works only with fields provided by Forge apps.'",
+   "last_error": "Custom field with id 'Summary' doesn't exist."
+  },
+  "update_custom_field_value": {
+   "class": "gated",
+   "why": "contexts.py:305-307 forge_field_missing(): 'Forge app fields (the site has none)'; tool description: only fields provided by Forge/Connect apps; gated.py OVERRIDES measured 'This API works only with fields provided by Forge apps.'",
+   "last_error": "Custom field with id 'Summary' doesn't exist."
+  },
+  "update_multiple_custom_field_values": {
+   "class": "gated",
+   "why": "gated.py OVERRIDES updateMultipleCustomFieldValues measured with a well-formed body: 400 'This API works only with fields provided by Forge apps.'; the site has no Forge fields (contexts.py:305-307)",
+   "last_error": "The field is required. / This API works only with fields provided by Forge apps."
+  },
+  "get_features_for_project": {
+   "class": "env_bug",
+   "why": "projects.py:362-365 op_getFeaturesForProject always raises 400 'Project with id N is not a jira software project', also for a software project (create_project with projectTemplateKey gh-simplified-scrum-classic gives projectTypeKey software and toggle_feature_for_project works on it)",
+   "last_error": "Project with id 10002 is not a jira software project"
+  },
+  "get_hierarchy": {
+   "class": "env_bug",
+   "why": "engine.py:321 project_view hard-codes simplified False and create_project always yields style classic; projects.py:367-371 op_getHierarchy therefore always answers 404 'Project with id: N is not simplified.' for every project (3 templates tried), so no team-managed project can exist",
+   "last_error": "Project with id: 10,002 is not simplified."
+  },
+  "get_project_issue_security_scheme": {
+   "class": "gated",
+   "why": "projects.py:385-387 always 404 'Security level for project X does not exist.'; update_project issueSecurityScheme is refused by the site: \"Issue security scheme isn't editable on the Free plan. Upgrade for advanced access control.\" (create_issue_security_scheme works but cannot be attached); docs/a023_jira/overview.md:19: 'The site behaves as a Jira Service Management site on the free plan; Premiu",
+   "last_error": "Security level for project SUP does not exist."
+  },
+  "get_redaction_status": {
+   "class": "gated",
+   "why": "gated.json getRedactionStatus 403 'Atlassian Guard Premium subscription required'; docs/a023_jira/overview.md:19: 'The site behaves as a Jira Service Management site on the free plan; Premium-only, Atlassian Guard, app-only (Connect and Forge) and enterprise-template operations answer the refusal Jira gives'",
+   "last_error": "Atlassian Guard Premium subscription required"
+  },
+  "redact": {
+   "class": "gated",
+   "why": "gated.json redact 403 'Atlassian Guard Premium subscription required'; docs/a023_jira/overview.md:19: 'The site behaves as a Jira Service Management site on the free plan; Premium-only, Atlassian Guard, app-only (Connect and Forge) and enterprise-template operations answer the refusal Jira gives'",
+   "last_error": "Atlassian Guard Premium subscription required"
+  },
+  "get_user_email": {
+   "class": "gated",
+   "why": "config.py:300-301 op_getUserEmail 400 'Requestor must be a whitelisted app (not a user).' (the endpoint is for apps)",
+   "last_error": "Requestor must be a whitelisted app (not a user)."
+  },
+  "get_user_email_bulk": {
+   "class": "gated",
+   "why": "same as get_user_email: 'Requestor must be a whitelisted app (not a user).' (config.py:300 / gated apps-only)",
+   "last_error": "Requestor must be a whitelisted app (not a user)."
+  },
+  "get_worklogs_by_issue_id_and_worklog_id": {
+   "class": "gated",
+   "why": "gated.json getWorklogsByIssueIdAndWorklogId 403 \"ASAP token from issuer 'micros/edge-authenticator' failed authorization\" (service-token-only endpoint); envs/a023_jira/gated.py docstring: operations the site answers the same way whatever the state (app-only resources (Connect and Forge), Atlassian Guard, Enterprise project templates, app migration API)",
+   "last_error": "ASAP token from issuer 'micros/edge-authenticator' failed authorization"
+  },
+  "remove_template": {
+   "class": "gated",
+   "why": "gated.json removeTemplate 400 \"Required parameter 'templateKey' is not present.\"; envs/a023_jira/gated.py docstring: operations the site answers the same way whatever the state (app-only resources (Connect and Forge), Atlassian Guard, Enterprise project templates, app migration API) (project templates are Enterprise); the env answers it also when templateKey is given",
+   "last_error": "Required parameter 'templateKey' is not present."
+  },
+  "service_registry_resource_services_get": {
+   "class": "gated",
+   "why": "gated.json ServiceRegistryResource.services_get: route /rest/atlassian-connect/1/service-registry is a Connect app API; envs/a023_jira/gated.py docstring: operations the site answers the same way whatever the state (app-only resources (Connect and Forge), Atlassian Guard, Enterprise project templates, app migration API); the env answers 'serviceIds is not present' also when serviceIds is given",
+   "last_error": "Required parameter 'serviceIds' is not present."
+  },
+  "start_batch": {
+   "class": "ours",
+   "why": "gated.json startBatch answers 400 'Invalid request content.' (route POST /rest/api/3/agents/bulk/invoke) for any body; I could not establish what a valid body is nor that the real site refuses it",
+   "last_error": "Invalid request content."
+  },
+  "start_uniform": {
+   "class": "ours",
+   "why": "gated.json startUniform answers 400 'Invalid request content.' for any body (agentId, clientMutationId, issueIds given); no evidence that the real site refuses a valid one",
+   "last_error": "Invalid request content."
+  },
+  "update_default_project_classification": {
+   "class": "gated",
+   "why": "reference.py:180-186: updateDefaultProjectClassification always 400 '<id> is not a valid tag' and removeDefaultProjectClassification 403 'Classifications are disabled.'; get_all_user_data_classification_levels returns {classifications: []} (data classification is an Atlassian Guard/paid feature, docs/a023_jira/overview.md:19: 'The site behaves as a Jira Service Management site on the free plan; Pr",
+   "last_error": "x is not a valid tag"
+  },
+  "update_precomputations": {
+   "class": "gated",
+   "why": "gated.py OVERRIDES updatePrecomputations: 404 'Precomputations with ids ... don't exist or you don't have permission' and description: 'function created by a Forge/Connect app'; envs/a023_jira/gated.py docstring: operations the site answers the same way whatever the state (app-only resources (Connect and Forge), Atlassian Guard, Enterprise project templates, app migration API)",
+   "last_error": "The `values` field has to be provided."
+  },
+  "update_project_email": {
+   "class": "gated",
+   "why": "the recorded oracle (tests/envs/jira_flows/reference.oracle.json, step 'email put empty') shows the real site answers 400 'You must specify a valid sender email address.'; reference.py:187-196 validates the address and only verified addresses and domains are accepted, and no tool can verify one",
+   "last_error": "You must specify a valid sender email address."
+  },
+  "update_related_work": {
+   "class": "env_bug",
+   "why": "extra.py:39-44 op_updateRelatedWork reads call.args['relatedWorkId'] but the tool schema has no relatedWorkId parameter (only id, category, title, url) and extra arguments are rejected ('unknown parameter relatedWorkId'); without it the handler raises 500 'Failed to get remote link by ID due to not existing entity' even for a related work just created (create_related_work)",
+   "last_error": "Failed to get remote link by ID due to not existing entity"
+  },
+  "update_schemes": {
+   "class": "gated",
+   "why": "workflows.py:752-755 op_updateSchemes always 400 \"Invalid value for field 'version.id'\" with comment 'the site gives a client no version to send: its own are refused' (measured on the site); read_workflow_schemes/get_all_workflow_schemes expose no version",
+   "last_error": "Invalid value for field 'version.id'"
+  }
+ },
+ "a015_zulip": {
+  "deactivate_custom_emoji": {
+   "class": "env_bug",
+   "why": "misc/realm.py op_deactivate_custom_emoji always raises zerr(\"Emoji '<name>' does not exist\", status=404); world emoji list is empty and op_upload_custom_emoji always raises 'You must upload exactly one file.', so no emoji can ever exist",
+   "last_error": "Emoji 'check' does not exist"
+  },
+  "deactivate_realm": {
+   "class": "env_bug",
+   "why": "misc.py op_deactivate_realm unconditionally raises 'Must be an organization owner' although get_own_user shows the session user is_owner=true role=100",
+   "last_error": "Must be an organization owner"
+  },
+  "e2ee_test_notify": {
+   "class": "env_bug",
+   "why": "misc.py:395-397 always raises NO_ACTIVE_PUSH_DEVICE ('a device counts once the bouncer has given it an id, and there is no bouncer'); register_push_device only makes pending devices (bouncer_device_id None) and recipe.py:100 claims the env has the push service, so no call sequence reaches success",
+   "last_error": "No active registered push device"
+  },
+  "get_chart_data_for_installation": {
+   "class": "gated",
+   "why": "misc.py:513 raises 'Must be an server administrator'; real Zulip /json/analytics/chart_data/installation is @require_server_admin and the session user is a realm owner, not a server (staff) admin; schema also has no chart_name parameter",
+   "last_error": "Must be an server administrator"
+  },
+  "get_chart_data_for_realm": {
+   "class": "gated",
+   "why": "misc.py:513 'Must be an server administrator'; real Zulip chart_data/realm/{realm_str} is require_server_admin (analytics views); session user is realm owner only",
+   "last_error": "Must be an server administrator"
+  },
+  "get_logo": {
+   "class": "gated",
+   "why": "events.py/misc.py op_get_logo = op_get_icon raises Fail(302,'REDIRECT'); real Zulip /json/realm/logo answers an HTTP redirect to the logo URL (no JSON body)",
+   "last_error": "302 REDIRECT"
+  },
+  "make_zoom_video_call": {
+   "class": "gated",
+   "why": "misc.py op_make_zoom_video_call raises 'Zoom credentials have not been configured'; real Zulip needs Zoom OAuth credentials of the server/user (video_calls.py)",
+   "last_error": "Zoom credentials have not been configured"
+  },
+  "process_submessage": {
+   "class": "env_bug",
+   "why": "misc.py:439-442 op_process_submessage validates the message then unconditionally raises 'You cannot attach a submessage to this message.' for any message (real Zulip accepts widget submessages for the sender's own widget messages)",
+   "last_error": "You cannot attach a submessage to this message."
+  }
+ },
+ "a014_nextcloud": {
+  "collaboration_resources_add_resource": {
+   "class": "gated",
+   "why": "fixed.json POST/GET/PUT collaboration/resources recorded as 400/404 on a plain install (no resource provider registered, no collection can be created: create_collection_on_resource -> 400). envs/a014_nextcloud/fixed.py docstring: recorded answers that do not depend on arguments or session ('apps that nothing is set up for (task processing, text and image generation, translation, references, teams,",
+   "last_error": "400 (int collectionId=1)"
+  },
+  "collaboration_resources_list_collection": {
+   "class": "gated",
+   "why": "fixed.json GET collaboration/resources/collections/{collectionId} recorded 404; create_collection_on_resource always 400 so no collection exists. envs/a014_nextcloud/fixed.py docstring: recorded answers that do not depend on arguments or session ('apps that nothing is set up for (task processing, text and image generation, translation, references, teams, federation, calendars) answer empty lists o",
+   "last_error": "404 (int collectionId=1)"
+  },
+  "collaboration_resources_remove_resource": {
+   "class": "gated",
+   "why": "fixed.json DELETE collections/{collectionId} recorded 404; no collection can exist. envs/a014_nextcloud/fixed.py docstring: recorded answers that do not depend on arguments or session ('apps that nothing is set up for (task processing, text and image generation, translation, references, teams, federation, calendars) answer empty lists or their refusals'); docs/a014_nextcloud/overview.md Known limi",
+   "last_error": "404 (int collectionId=1)"
+  },
+  "collaboration_resources_rename_collection": {
+   "class": "gated",
+   "why": "fixed.json PUT collections/{collectionId} recorded 400 html; no collection can exist. envs/a014_nextcloud/fixed.py docstring: recorded answers that do not depend on arguments or session ('apps that nothing is set up for (task processing, text and image generation, translation, references, teams, federation, calendars) answer empty lists or their refusals'); docs/a014_nextcloud/overview.md Known li",
+   "last_error": "400 (int collectionId=1)"
+  },
+  "deleted_shareapi_undelete": {
+   "class": "env_bug",
+   "why": "fixed.json POST deletedshares/{id} is a recorded 404 'Share not found' independent of state; deletedshares index is a recorded [] and shareapi_delete_share does not put the share into the deleted list, so no deleted share is reachable (real NC lists group shares the recipient removed)",
+   "last_error": "Share not found"
+  },
+  "federated_calendar_accept": {
+   "class": "gated",
+   "why": "fixed.json POST federated_calendars/pending/{id} recorded 404 and GET pending recorded []; federation not set up on a plain install. envs/a014_nextcloud/fixed.py docstring: recorded answers that do not depend on arguments or session ('apps that nothing is set up for (task processing, text and image generation, translation, references, teams, federation, calendars) answer empty lists or their refus",
+   "last_error": "404 (int id=1)"
+  },
+  "federated_calendar_decline": {
+   "class": "gated",
+   "why": "fixed.json DELETE federated_calendars/pending/{id} recorded 404; GET pending recorded []. envs/a014_nextcloud/fixed.py docstring: recorded answers that do not depend on arguments or session ('apps that nothing is set up for (task processing, text and image generation, translation, references, teams, federation, calendars) answer empty lists or their refusals'); docs/a014_nextcloud/overview.md Know",
+   "last_error": "404 (int id=1)"
+  },
+  "opened_opened": {
+   "class": "env_bug",
+   "why": "fixed.json POST apps/files/api/v1/opened recorded 404 statuscode 998 'Invalid query, please check the syntax...' for every fileId (existing file 108 included); the route in a real server records an opened file for the signed-in user, but the env answers the recorded error regardless of arguments",
+   "last_error": "Invalid query, please check the syntax. API specifications are here: http://www.freedesktop.org/wiki/Specifications/open-collaboration-services."
+  },
+  "preferences_delete_multiple_preference": {
+   "class": "gated",
+   "why": "settings.py refuse_preference docstring: 'none of the apps of the image declares user preferences the API can set, so the answer is always 400' (preferences_set_* also always 400, so nothing exists to delete)",
+   "last_error": "Bad request"
+  },
+  "remote_accept_share": {
+   "class": "gated",
+   "why": "fixed.json POST remote_shares/pending/{id} recorded 404 'Wrong share ID, share does not exist.'; GET remote_shares and pending recorded []; federation not set up. envs/a014_nextcloud/fixed.py docstring: recorded answers that do not depend on arguments or session ('apps that nothing is set up for (task processing, text and image generation, translation, references, teams, federation, calendars) ans",
+   "last_error": "Wrong share ID, share does not exist."
+  },
+  "remote_decline_share": {
+   "class": "gated",
+   "why": "fixed.json DELETE remote_shares/pending/{id} recorded 404; pending list recorded []. envs/a014_nextcloud/fixed.py docstring: recorded answers that do not depend on arguments or session ('apps that nothing is set up for (task processing, text and image generation, translation, references, teams, federation, calendars) answer empty lists or their refusals'); docs/a014_nextcloud/overview.md Known lim",
+   "last_error": "Wrong share ID, share does not exist."
+  },
+  "remote_get_share": {
+   "class": "gated",
+   "why": "fixed.json GET remote_shares/{id} recorded 404 'share does not exist'; remote_shares list recorded []. envs/a014_nextcloud/fixed.py docstring: recorded answers that do not depend on arguments or session ('apps that nothing is set up for (task processing, text and image generation, translation, references, teams, federation, calendars) answer empty lists or their refusals'); docs/a014_nextcloud/ove",
+   "last_error": "share does not exist"
+  },
+  "remote_unshare": {
+   "class": "gated",
+   "why": "fixed.json DELETE remote_shares/{id} recorded 404 'Share does not exist'. envs/a014_nextcloud/fixed.py docstring: recorded answers that do not depend on arguments or session ('apps that nothing is set up for (task processing, text and image generation, translation, references, teams, federation, calendars) answer empty lists or their refusals'); docs/a014_nextcloud/overview.md Known limits: 'Opera",
+   "last_error": "Share does not exist"
+  },
+  "shareapi_accept_share": {
+   "class": "env_bug",
+   "why": "fixed.json POST shares/pending/{id} recorded 400 'Failed to accept share.' independent of state; shareapi_pending_shares returns [] and the session is admin only, so no pending share addressed to the user can exist (real NC accepts a pending user/group share by its recipient)",
+   "last_error": "Failed to accept share."
+  },
+  "task_processing_api_get_task": {
+   "class": "gated",
+   "why": "fixed.json GET taskprocessing/task/{id} recorded 404; tasktypes recorded [] and schedule recorded 500 (no AI provider app). envs/a014_nextcloud/fixed.py docstring: recorded answers that do not depend on arguments or session ('apps that nothing is set up for (task processing, text and image generation, translation, references, teams, federation, calendars) answer empty lists or their refusals'); do",
+   "last_error": "404 (int id=1)"
+  },
+  "text_processing_api_delete_task": {
+   "class": "gated",
+   "why": "fixed.json DELETE textprocessing/task/{id} recorded 404; tasktypes [] and schedule 400 (no provider). envs/a014_nextcloud/fixed.py docstring: recorded answers that do not depend on arguments or session ('apps that nothing is set up for (task processing, text and image generation, translation, references, teams, federation, calendars) answer empty lists or their refusals'); docs/a014_nextcloud/over",
+   "last_error": "404 (int id=1)"
+  },
+  "text_processing_api_get_task": {
+   "class": "gated",
+   "why": "fixed.json GET textprocessing/task/{id} recorded 404; no provider. envs/a014_nextcloud/fixed.py docstring: recorded answers that do not depend on arguments or session ('apps that nothing is set up for (task processing, text and image generation, translation, references, teams, federation, calendars) answer empty lists or their refusals'); docs/a014_nextcloud/overview.md Known limits: 'Operations o",
+   "last_error": "404 (int id=1)"
+  },
+  "text_to_image_api_delete_task": {
+   "class": "gated",
+   "why": "fixed.json DELETE text2image/task/{id} recorded 404; is_available recorded false. envs/a014_nextcloud/fixed.py docstring: recorded answers that do not depend on arguments or session ('apps that nothing is set up for (task processing, text and image generation, translation, references, teams, federation, calendars) answer empty lists or their refusals'); docs/a014_nextcloud/overview.md Known limits",
+   "last_error": "404 (int id=1)"
+  },
+  "text_to_image_api_get_image": {
+   "class": "gated",
+   "why": "fixed.json GET text2image/task/{id}/image/{index} recorded 404; is_available false. envs/a014_nextcloud/fixed.py docstring: recorded answers that do not depend on arguments or session ('apps that nothing is set up for (task processing, text and image generation, translation, references, teams, federation, calendars) answer empty lists or their refusals'); docs/a014_nextcloud/overview.md Known limi",
+   "last_error": "404 (int id=1,index=0)"
+  },
+  "text_to_image_api_get_task": {
+   "class": "gated",
+   "why": "fixed.json GET text2image/task/{id} recorded 404; is_available false. envs/a014_nextcloud/fixed.py docstring: recorded answers that do not depend on arguments or session ('apps that nothing is set up for (task processing, text and image generation, translation, references, teams, federation, calendars) answer empty lists or their refusals'); docs/a014_nextcloud/overview.md Known limits: 'Operation",
+   "last_error": "404 (int id=1)"
+  },
+  "transfer_ownership_accept": {
+   "class": "env_bug",
+   "why": "fixed.json POST transferownership/{id} recorded 404 and POST transferownership (the creator, transfer_ownership_transfer) recorded 400 for every argument; real NC creates a pending transfer for a valid recipient+path, so no id can exist in the env",
+   "last_error": "404 (int id=1)"
+  },
+  "transfer_ownership_reject": {
+   "class": "env_bug",
+   "why": "fixed.json DELETE transferownership/{id} recorded 404; creator transfer_ownership_transfer always 400 (recorded) so no pending transfer can exist",
+   "last_error": "404 (int id=1)"
+  },
+  "users_edit_user_multi_value": {
+   "class": "env_bug",
+   "why": "fixed.json PUT cloud/users/{userId}/{collectionName} is a recorded 500 'Internal Server Error' (statuscode 996) for every argument; real NC edits additional_mail etc. (collectionName additional_mail with the existing address as key). Tried userId alice, collectionName additional_mail, key/value emails",
+   "last_error": "Internal Server Error"
+  },
+  "task_processing_api_schedule": {
+   "class": "gated",
+   "why": "with no task type or provider installed the real controller answers 412 PreConditionNotMet (TaskProcessingApiController); this install has no TextProcessing provider app",
+   "last_error": "Internal Server Error"
+  }
+ },
+ "a031_redis": {
+  "client_caching": {
+   "class": "env_bug",
+   "why": "serverside.py:272-276 client_caching validates YES/NO then unconditionally err('CLIENT CACHING can be called only when the client is in tracking mode with OPTIN or OPTOUT mode enabled'); client_tracking ON optin=true succeeds first, yet CLIENT CACHING still refuses",
+   "last_error": "ERR CLIENT CACHING can be called only when the client is in tracking mode with OPTIN or OPTOUT mode enabled"
+  },
+  "client_kill": {
+   "class": "env_bug",
+   "why": "serverside.py:194-216 client_kill only returns 1 for ID==own client id with SKIPME NO, never removes a connection; client_list shows one connection (self); ADDR/TYPE filters always return 0 and the old ip:port form answers 'No such client' even for the own address 172.17.0.1:40003, so no kill changes state",
+   "last_error": "ERR No such client (old_format own addr) / 0 killed (new_format)"
+  },
+  "cluster_addslotsrange": {
+   "class": "gated",
+   "why": "cluster support is off on the standalone server compared with: ERR This instance has cluster support disabled (same text as real standalone redis). docs/a031_redis/overview.md: behaviour was compared with a disposable redis:8 container (standalone, no config file, no cluster); 'SHUTDOWN, FAILOVER, REPLICAOF and MIGRATE answer the errors a standalone server without peers gives'",
+   "last_error": "ERR This instance has cluster support disabled"
+  },
+  "cluster_delslotsrange": {
+   "class": "gated",
+   "why": "same: standalone, cluster disabled. docs/a031_redis/overview.md: behaviour was compared with a disposable redis:8 container (standalone, no config file, no cluster); 'SHUTDOWN, FAILOVER, REPLICAOF and MIGRATE answer the errors a standalone server without peers gives'",
+   "last_error": "ERR This instance has cluster support disabled"
+  },
+  "cluster_migration": {
+   "class": "gated",
+   "why": "same: standalone, cluster disabled. docs/a031_redis/overview.md: behaviour was compared with a disposable redis:8 container (standalone, no config file, no cluster); 'SHUTDOWN, FAILOVER, REPLICAOF and MIGRATE answer the errors a standalone server without peers gives'",
+   "last_error": "ERR This instance has cluster support disabled"
+  },
+  "cluster_setslot": {
+   "class": "gated",
+   "why": "same: standalone, cluster disabled. docs/a031_redis/overview.md: behaviour was compared with a disposable redis:8 container (standalone, no config file, no cluster); 'SHUTDOWN, FAILOVER, REPLICAOF and MIGRATE answer the errors a standalone server without peers gives'",
+   "last_error": "ERR This instance has cluster support disabled"
+  },
+  "cluster_slot_stats": {
+   "class": "gated",
+   "why": "same: standalone, cluster disabled. docs/a031_redis/overview.md: behaviour was compared with a disposable redis:8 container (standalone, no config file, no cluster); 'SHUTDOWN, FAILOVER, REPLICAOF and MIGRATE answer the errors a standalone server without peers gives'",
+   "last_error": "ERR This instance has cluster support disabled"
+  },
+  "cluster_syncslots": {
+   "class": "gated",
+   "why": "same: standalone, cluster disabled (internal slot-migration protocol). docs/a031_redis/overview.md: behaviour was compared with a disposable redis:8 container (standalone, no config file, no cluster); 'SHUTDOWN, FAILOVER, REPLICAOF and MIGRATE answer the errors a standalone server without peers gives'",
+   "last_error": "ERR This instance has cluster support disabled"
+  },
+  "trimslots": {
+   "class": "gated",
+   "why": "same: standalone, cluster disabled. docs/a031_redis/overview.md: behaviour was compared with a disposable redis:8 container (standalone, no config file, no cluster); 'SHUTDOWN, FAILOVER, REPLICAOF and MIGRATE answer the errors a standalone server without peers gives'",
+   "last_error": "ERR This instance has cluster support disabled"
+  },
+  "config_rewrite": {
+   "class": "gated",
+   "why": "real redis:8 container started without a config file answers 'The server is running without a config file'; env behaviour compared with that container. docs/a031_redis/overview.md: behaviour was compared with a disposable redis:8 container (standalone, no config file, no cluster); 'SHUTDOWN, FAILOVER, REPLICAOF and MIGRATE answer the errors a standalone server without peers gives'",
+   "last_error": "ERR The server is running without a config file"
+  },
+  "ft_add": {
+   "class": "gated",
+   "why": "removed RediSearch commands: the vendor docs list them without parameters, and the module answers an error for them (docs/a031_redis/tools.md)",
+   "last_error": "ERR wrong number of arguments for 'FT.ADD' command"
+  },
+  "ft_safeadd": {
+   "class": "gated",
+   "why": "removed RediSearch commands: the vendor docs list them without parameters, and the module answers an error for them (docs/a031_redis/tools.md)",
+   "last_error": "ERR wrong number of arguments for 'FT.SAFEADD' command"
+  },
+  "ft_del": {
+   "class": "gated",
+   "why": "removed RediSearch commands: the vendor docs list them without parameters, and the module answers an error for them (docs/a031_redis/tools.md)",
+   "last_error": "ERR wrong number of arguments for 'FT.DEL' command"
+  },
+  "ft_drop": {
+   "class": "gated",
+   "why": "removed RediSearch commands: the vendor docs list them without parameters, and the module answers an error for them (docs/a031_redis/tools.md)",
+   "last_error": "ERR wrong number of arguments for 'FT.DROP' command"
+  },
+  "ft_get": {
+   "class": "gated",
+   "why": "removed RediSearch commands: the vendor docs list them without parameters, and the module answers an error for them (docs/a031_redis/tools.md)",
+   "last_error": "ERR wrong number of arguments for 'FT.GET' command"
+  },
+  "ft_mget": {
+   "class": "gated",
+   "why": "removed RediSearch commands: the vendor docs list them without parameters, and the module answers an error for them (docs/a031_redis/tools.md)",
+   "last_error": "ERR wrong number of arguments for 'FT.MGET' command"
+  },
+  "ft_cursor_gc": {
+   "class": "gated",
+   "why": "removed RediSearch commands: the vendor docs list them without parameters, and the module answers an error for them (docs/a031_redis/tools.md)",
+   "last_error": "ERR wrong number of arguments for 'FT.CURSOR|GC' command"
+  },
+  "ft_hybrid": {
+   "class": "env_bug",
+   "why": "FT.HYBRID needs a VECTOR field, but ft_create's field item has no slot for the vector algorithm/attributes (FLAT|HNSW, TYPE, DIM, DISTANCE_METRIC); field_type VECTOR makes search.py:106-110 read a[i] past the end and the env leaks 'ft_create: IndexError: list index out of range'; the 3 world indexes (idx:apps, idx:books, idx:stories) have no vector field, so no index can be built for ft_hybrid",
+   "last_error": "internal_error: ft_create: IndexError: list index out of range (vector field); SEARCH_ARG_UNRECOGNIZED Unknown argument `FILTER` (original probe)"
+  },
+  "latency_graph": {
+   "class": "gated",
+   "why": "real Redis answers 'No samples available for event' until a slow command has been sampled, and DEBUG is disabled by default (docs/a031_redis); the env has no latency event source and a live server needs a configured latency-monitor-threshold",
+   "last_error": "ERR No samples available for event '1'"
+  },
+  "migrate": {
+   "class": "gated",
+   "why": "standalone server without peers answers IOERR when it cannot reach the target; docs/a031_redis/overview.md: behaviour was compared with a disposable redis:8 container (standalone, no config file, no cluster); 'SHUTDOWN, FAILOVER, REPLICAOF and MIGRATE answer the errors a standalone server without peers gives'",
+   "last_error": "IOERR error or timeout connecting to the client (host 10.0.0.5:6379, existing key)"
+  },
+  "shutdown": {
+   "class": "gated",
+   "why": "standalone container answers 'Errors trying to SHUTDOWN'; docs/a031_redis/overview.md: behaviour was compared with a disposable redis:8 container (standalone, no config file, no cluster); 'SHUTDOWN, FAILOVER, REPLICAOF and MIGRATE answer the errors a standalone server without peers gives'",
+   "last_error": "ERR Errors trying to SHUTDOWN. Check logs."
+  }
+ },
+ "a012_letta": {
+  "cancel_conversation": {
+   "class": "gated",
+   "why": "tool description: 'To cancel active runs, Redis is required' (the measured server 0.16.8 had no Redis); conversations.py:93-95 answers 409 'No active runs to cancel'; messages are answered synchronously by the stub model so no run is ever active (docs/a012_letta/overview.md Known limits: stub model, no streaming)",
+   "last_error": "CONFLICT: No active runs to cancel for conversation conv-..."
+  },
+  "create_chat_completion": {
+   "class": "env_bug",
+   "why": "misc.py:241-242 op_create_chat_completion unconditionally raises \"the 'model' field should contain an agent ID (format: 'agent-...')\" even when model is a real agent id from list_agents (agent-7befdcc8-...): the message contradicts the input",
+   "last_error": "INVALID_ARGUMENT: For this endpoint, the 'model' field should contain an agent ID (format: 'agent-...'). Received: 'agent-7befdcc8-29ec-4295-b8c7-a13f75949dcb'"
+  },
+  "delete_mcp_server": {
+   "class": "gated",
+   "why": "mcp.py:147-148 returns the answer measured on the server for the older name-keyed route (docs/a012_letta/overview.md:7 'refusals ... were measured against it'); the new id-keyed route mcp_delete_mcp_server deletes a server",
+   "last_error": "Argument mcp_server_id does not match type <class 'str'>; is None"
+  },
+  "execute_mcp_tool": {
+   "class": "gated",
+   "why": "mcp.py:150-151 measured answer of the older name-keyed route for any server name (overview.md:7 measured refusals; overview.md:20 MCP servers named by URL are unreachable)",
+   "last_error": "MCPServer not found with identifier None"
+  },
+  "generate_tool": {
+   "class": "gated",
+   "why": "the real route calls a language model; the oracle's stub model returns plain text and the only recorded answer is the missing-body error, so no valid-body answer exists to reproduce (no evidence of the real answer)",
+   "last_error": "validation_errors Field required"
+  },
+  "mcp_retrieve_mcp_tool": {
+   "class": "gated",
+   "why": "mcp.py:85-87 raises 500 'An unknown error occurred' for an existing server (measured answer); MCP servers are unreachable and have no tools (overview.md:20, mcp_list_tools_for_mcp_server returns [])",
+   "last_error": "An unknown error occurred (500)"
+  },
+  "mcp_run_tool": {
+   "class": "gated",
+   "why": "mcp.py:89-91: the server's tool list is always empty because MCP servers are unreachable (overview.md:20), so every tool_id answers 'Tool not found'",
+   "last_error": "Tool not found with id='[...]'"
+  },
+  "retrieve_conversation_stream": {
+   "class": "env_bug",
+   "why": "conversations.py:144-146 raises 'No active runs found for this conversation' for any conversation, even after send_conversation_message with background=true; no call creates an active conversation run, so the endpoint can never answer a stream",
+   "last_error": "INVALID_ARGUMENT: No active runs found for this conversation."
+  },
+  "retrieve_metadata": {
+   "class": "gated",
+   "why": "folders.py:179-181: '/folders/metadata is read as a folder id by the router' (route shadowing measured on the server 0.16.8); the answer is the refusal of folder id 'metadata'",
+   "last_error": "[{'type': 'string_too_short', 'loc': ('path', 'folder_id'), 'msg': 'String should have at least 43 characters', 'input': 'metadata', 'ctx': {'min_length': 43}}]"
+  },
+  "retrieve_stream_for_run": {
+   "class": "env_bug",
+   "why": "runs.py:75-77 always raises 'Run was not created in background mode' although create_agent_message_async creates a run with background=true (runs.py:279, status 'created'); so no run can be streamed",
+   "last_error": "INVALID_ARGUMENT: Run was not created in background mode, so it cannot be retrieved."
+  },
+  "search_tools": {
+   "class": "gated",
+   "why": "tool description: 'Requires tool embedding to be enabled (embed_tools=True)'; engine.py:584-585 answers the server's refusal for all search modes (fts, hybrid, vector tried)",
+   "last_error": "Tool semantic search requires tool embedding to be enabled (embed_tools=True)."
+  },
+  "test_mcp_server": {
+   "class": "gated",
+   "why": "mcp.py:127-128 / overview.md:20: MCP servers named by URL are unreachable and stdio servers are disabled; tried streamable_http and stdio",
+   "last_error": "Cannot resolve hostname: mcp.example.com (stdio: Cannot resolve hostname: None)"
+  },
+  "warm_internal_search_cache": {
+   "class": "gated",
+   "why": "a valid body now reaches the handler and answers the env's oracle-recorded 400 'Message search requires message embedding, OpenAI, and Turbopuffer to be enabled.'; the recorded oracle runs no Turbopuffer, so a successful warm is not reachable on this install",
+   "last_error": "collection Field required"
+  }
+ },
+ "digitalocean_platform": {
+  "registry_create": {
+   "class": "gated",
+   "why": "only one registry per account is allowed (documented limit)",
+   "last_error": ""
+  },
+  "security_create_scan": {
+   "class": "gated",
+   "why": "a scan is already in progress (world state)",
+   "last_error": ""
+  },
+  "microvm_checkpoints_delete": {
+   "class": "gated",
+   "why": "every checkpoint in the world is still CREATING",
+   "last_error": ""
+  },
+  "autoscalepools_delete": {
+   "class": "gated",
+   "why": "the pool still has droplets; the product requires deleting the pool with its resources",
+   "last_error": ""
+  },
+  "snapshots_delete_region": {
+   "class": "gated",
+   "why": "a snapshot must stay in at least one region; no world snapshot has two regions",
+   "last_error": ""
+  },
+  "monitoring_get_lb_frontend_firewall_dropped_bytes": {
+   "class": "env_bug",
+   "why": "rules.py:405 _nlb demands lb.type == NETWORK but load_balancers_create only accepts REGIONAL, REGIONAL_NETWORK or GLOBAL: no load balancer can pass",
+   "last_error": ""
+  },
+  "monitoring_get_lb_frontend_firewall_dropped_packets": {
+   "class": "env_bug",
+   "why": "rules.py:405 _nlb demands lb.type == NETWORK but load_balancers_create only accepts REGIONAL, REGIONAL_NETWORK or GLOBAL: no load balancer can pass",
+   "last_error": ""
+  },
+  "vpc_subnet_routes_delete": {
+   "class": "env_bug",
+   "why": "vpc_subnet_routes_create returns modifiable:false for a user-created STATIC route, so delete always answers 'Managed routes cannot be deleted'",
+   "last_error": ""
+  },
+  "endpoint_versions_get": {
+   "class": "env_bug",
+   "why": "ids from endpoint_versions_list do not match the <uuid>.v<n> pattern the tools require",
+   "last_error": ""
+  },
+  "endpoint_versions_delete": {
+   "class": "env_bug",
+   "why": "ids from endpoint_versions_list do not match the <uuid>.v<n> pattern the tools require",
+   "last_error": ""
+  },
+  "monitoring_get_sink": {
+   "class": "env_bug",
+   "why": "monitoring_create_sink returns {} and monitoring_list_sinks returns [{},{}]: no sink id exists",
+   "last_error": ""
+  },
+  "monitoring_delete_sink": {
+   "class": "env_bug",
+   "why": "monitoring_create_sink returns {} and monitoring_list_sinks returns [{},{}]: no sink id exists",
+   "last_error": ""
+  },
+  "security_delete_suppression": {
+   "class": "env_bug",
+   "why": "security_create_suppression returns no uuid and the settings list stays empty",
+   "last_error": ""
+  },
+  "genai_detach_agent_function": {
+   "class": "env_bug",
+   "why": "the attach calls answer ok but genai_get_agent and genai_get_agent_children show nothing attached: the attachment is not persisted",
+   "last_error": ""
+  },
+  "genai_update_agent_function": {
+   "class": "env_bug",
+   "why": "the attach calls answer ok but genai_get_agent and genai_get_agent_children show nothing attached: the attachment is not persisted",
+   "last_error": ""
+  },
+  "genai_detach_agent_guardrail": {
+   "class": "env_bug",
+   "why": "the attach calls answer ok but genai_get_agent and genai_get_agent_children show nothing attached: the attachment is not persisted",
+   "last_error": ""
+  },
+  "genai_update_attached_agent": {
+   "class": "env_bug",
+   "why": "the attach calls answer ok but genai_get_agent and genai_get_agent_children show nothing attached: the attachment is not persisted",
+   "last_error": ""
+  },
+  "genai_rollback_to_agent_version": {
+   "class": "gated",
+   "why": "the only agent version has can_rollback false",
+   "last_error": ""
+  },
+  "genai_list_scenario_library_scenarios": {
+   "class": "env_bug",
+   "why": "every library entry has an empty library_scenario_uuid",
+   "last_error": ""
+  },
+  "insights_post_prom_query": {
+   "class": "env_bug",
+   "why": "a valid form-encoded body is rejected as invalid PromQL while the GET form accepts query=up: body parsing may be broken",
+   "last_error": ""
+  },
+  "insights_post_prom_query_range": {
+   "class": "env_bug",
+   "why": "a valid form-encoded body is rejected as invalid PromQL while the GET form accepts query=up: body parsing may be broken",
+   "last_error": ""
+  }
+ },
+ "a009_box": {
+  "get_storage_policy_assignments": {
+   "class": "gated",
+   "why": "envs/a009_box/static/refusals.json (live free-plan refusal) + envs/a009_box/engine.py docstring: plan-gated families; overview.md 'the operations the account's plan does not include (102 routes) answer with the refusals the live account gave'; entry 'GET /storage_policy_assignments' = 400 'Invalid type.'",
+   "last_error": "Invalid type. (also with resolved_for_type=user and enterprise)"
+  },
+  "get_terms_of_services": {
+   "class": "gated",
+   "why": "engine.py docstring lists terms of service as plan-gated; refusals.json: 403 'Terms of Service feature is not currently enabled for this enterprise.'",
+   "last_error": "403 Terms of Service feature is not currently enabled for this enterprise."
+  },
+  "post_ai_extract_structured": {
+   "class": "gated",
+   "why": "envs/a009_box/static/refusals.json (live free-plan refusal) + envs/a009_box/engine.py docstring: plan-gated families; overview.md 'the operations the account's plan does not include (102 routes) answer with the refusals the live account gave'; entry 'POST /ai/extract_structured' = 400 'Either fields or metadata_template must be provided, not both' (AI is plan-gated in engine.py docstring); tried f",
+   "last_error": "Either fields or metadata_template must be provided, not both"
+  },
+  "post_retention_policy_assignments": {
+   "class": "gated",
+   "why": "envs/a009_box/static/refusals.json (live free-plan refusal) + envs/a009_box/engine.py docstring: plan-gated families; overview.md 'the operations the account's plan does not include (102 routes) answer with the refusals the live account gave'; entry 'POST /retention_policy_assignments' = 400 invalid policy_id; post_retention_policies itself is also refused (404 Not found)",
+   "last_error": "404 Not found on create retention policy; assignment 400 Bad request"
+  },
+  "post_sign_requests": {
+   "class": "gated",
+   "why": "envs/a009_box/misc.py create_sign_request raises unconditionally the live refusal 400 missing signers (Box Sign not in the free developer plan, overview.md Known limits)",
+   "last_error": "400 Bad request: should have required property 'signers' (even when signers and source_files are given)"
+  },
+  "post_workflows_id_start": {
+   "class": "gated",
+   "why": "envs/a009_box/misc.py start_workflow raises 404 unconditionally; list_workflows always returns entries [] (Box Relay not in the free developer plan)",
+   "last_error": "404 The specified workflow was not found in the folder provided"
+  },
+  "put_integration_mappings_teams_id": {
+   "class": "gated",
+   "why": "envs/a009_box/static/refusals.json (live free-plan refusal) + envs/a009_box/engine.py docstring: plan-gated families; overview.md 'the operations the account's plan does not include (102 routes) answer with the refusals the live account gave'; entries 'POST /integration_mappings/teams' = 404 and PUT = 400 'box_item must be provided.'; engine.py docstring lists integration mappings as plan-gated",
+   "last_error": "404 Not found creating a mapping; no mapping can exist to update"
+  },
+  "put_skill_invocations_id": {
+   "class": "gated",
+   "why": "envs/a009_box/misc.py skill_invocation raises 403 insufficient_scope unconditionally: Box Skills calls need a skill token, not the service-account token",
+   "last_error": "403 The request requires higher privileges than provided by the access token."
+  },
+  "get_metadata_templates": {
+   "class": "env_bug",
+   "why": "envs/a009_box/meta.py template_by_instance raises 400 'Unable to parse id with value' unconditionally (line ~72); the world has metadata instances ($id b9931bc3-...), the real GET /metadata_templates?metadata_instance_id returns the template",
+   "last_error": "400 Unable to parse id with value: b9931bc3-420b-540c-a3d8-4819a9b7f5f2"
+  },
+  "post_ai_agents": {
+   "class": "gated",
+   "why": "static/refusals.json holds the recorded live refusals of the free developer account (POST and PUT answer 500, GET and DELETE 404 'Authorization Failed'); envs/a009_box/engine.py docstring lists AI agents among the plan-gated operations",
+   "last_error": "Internal Server Error"
+  },
+  "put_ai_agents_id": {
+   "class": "gated",
+   "why": "static/refusals.json holds the recorded live refusals of the free developer account (POST and PUT answer 500, GET and DELETE 404 'Authorization Failed'); envs/a009_box/engine.py docstring lists AI agents among the plan-gated operations",
+   "last_error": "Internal Server Error"
+  }
+ },
+ "a036_bluesky": {
+  "app_bsky_contact_get_matches": {
+   "class": "gated",
+   "why": "envs/a036_bluesky/appview2.py:359-368 contacts_off: every app.bsky.contact method raises 501 MethodNotImplemented 'This service is not configured to support contact imports.' (docs overview.md line 37 documents it as faithful to an AppView without a contact service)",
+   "last_error": "501 MethodNotImplemented: This service is not configured to support contact imports."
+  },
+  "app_bsky_contact_import_contacts": {
+   "class": "gated",
+   "why": "envs/a036_bluesky/appview2.py:359-368 contacts_off: every app.bsky.contact method raises 501 MethodNotImplemented 'This service is not configured to support contact imports.' (docs overview.md line 37 documents it as faithful to an AppView without a contact service)",
+   "last_error": "501 MethodNotImplemented: This service is not configured to support contact imports."
+  },
+  "app_bsky_contact_start_phone_verification": {
+   "class": "gated",
+   "why": "envs/a036_bluesky/appview2.py:359-368 contacts_off: every app.bsky.contact method raises 501 MethodNotImplemented 'This service is not configured to support contact imports.' (docs overview.md line 37 documents it as faithful to an AppView without a contact service)",
+   "last_error": "501 MethodNotImplemented: This service is not configured to support contact imports."
+  },
+  "app_bsky_contact_verify_phone": {
+   "class": "gated",
+   "why": "envs/a036_bluesky/appview2.py:359-368 contacts_off: every app.bsky.contact method raises 501 MethodNotImplemented 'This service is not configured to support contact imports.' (docs overview.md line 37 documents it as faithful to an AppView without a contact service)",
+   "last_error": "501 MethodNotImplemented: This service is not configured to support contact imports."
+  },
+  "app_bsky_contact_send_notification": {
+   "class": "gated",
+   "why": "appview2.py:365-366: needs a service-auth caller (auth.kind=='service'), else 401; then 501 no contacts; system endpoint called by the AppView only",
+   "last_error": "401 AuthenticationRequired"
+  },
+  "app_bsky_embed_get_embed_external_view": {
+   "class": "env_bug",
+   "why": "envs/a036_bluesky/appview.py:705-711 reads table 'external' (call.get('external', url)) but no code ever writes that table (grep put('external') finds nothing), so no url can resolve; link-card urls of the world's posts (e.g. https://opalkettle.example/6ccb1e854e) fail too",
+   "last_error": "400 Failed to fetch URL: https://opalkettle.example/6ccb1e854e"
+  },
+  "app_bsky_unspecced_get_atmosphere_apps": {
+   "class": "gated",
+   "why": "envs/a036_bluesky/appview2.py:529-530 raises 403 Forbidden for the Atmosphere methods; docs overview.md line 37: 'the Atmosphere explore methods answer Forbidden as unconfigured'",
+   "last_error": "403 Forbidden: Atmosphere Explore is not enabled"
+  },
+  "app_bsky_unspecced_get_atmosphere_timeline_v2": {
+   "class": "gated",
+   "why": "envs/a036_bluesky/appview2.py:529-530 raises 403 Forbidden for the Atmosphere methods; docs overview.md line 37: 'the Atmosphere explore methods answer Forbidden as unconfigured'",
+   "last_error": "403 Forbidden: Atmosphere timeline is not enabled"
+  },
+  "com_atproto_identity_sign_plc_operation": {
+   "class": "gated",
+   "why": "needs a one-time token the real PDS e-mails; the env keeps mail in an outbox no tool reads (docs/a036_bluesky/overview.md line 35: an e-mailed token is not readable by a caller)",
+   "last_error": ""
+  },
+  "com_atproto_identity_submit_plc_operation": {
+   "class": "gated",
+   "why": "needs a one-time token the real PDS e-mails; the env keeps mail in an outbox no tool reads (docs/a036_bluesky/overview.md line 35)",
+   "last_error": ""
+  },
+  "com_atproto_server_confirm_email": {
+   "class": "gated",
+   "why": "needs a one-time token the real PDS e-mails; the env keeps mail in an outbox no tool reads (docs/a036_bluesky/overview.md line 35)",
+   "last_error": ""
+  },
+  "com_atproto_server_delete_account": {
+   "class": "gated",
+   "why": "needs a one-time token the real PDS e-mails; the env keeps mail in an outbox no tool reads (docs/a036_bluesky/overview.md line 35)",
+   "last_error": ""
+  },
+  "com_atproto_managedspace_check_access": {
+   "class": "gated",
+   "why": "envs/a036_bluesky/spaces.py:246-254 space_host_only: methods between hosts always raise NotAuthorized 'A space credential is required'; docs overview.md line 36: they 'answer NotAuthorized or SpaceNotFound'; the real methods need a space credential or service auth that the account session does not hold (tried with a real created space and all required members)",
+   "last_error": "400 NotAuthorized: A space credential is required"
+  },
+  "com_atproto_space_confirm_registration": {
+   "class": "gated",
+   "why": "envs/a036_bluesky/spaces.py:246-254 space_host_only: methods between hosts always raise NotAuthorized 'A space credential is required'; docs overview.md line 36: they 'answer NotAuthorized or SpaceNotFound'; the real methods need a space credential or service auth that the account session does not hold (tried with a real created space and all required members)",
+   "last_error": "400 NotAuthorized: A space credential is required"
+  },
+  "com_atproto_space_get_blob": {
+   "class": "gated",
+   "why": "envs/a036_bluesky/spaces.py:246-254 space_host_only: methods between hosts always raise NotAuthorized 'A space credential is required'; docs overview.md line 36: they 'answer NotAuthorized or SpaceNotFound'; the real methods need a space credential or service auth that the account session does not hold (tried with a real created space and all required members)",
+   "last_error": "400 NotAuthorized: A space credential is required"
+  },
+  "com_atproto_space_get_repo": {
+   "class": "gated",
+   "why": "envs/a036_bluesky/spaces.py:246-254 space_host_only: methods between hosts always raise NotAuthorized 'A space credential is required'; docs overview.md line 36: they 'answer NotAuthorized or SpaceNotFound'; the real methods need a space credential or service auth that the account session does not hold (tried with a real created space and all required members)",
+   "last_error": "400 NotAuthorized: A space credential is required"
+  },
+  "com_atproto_space_import_repo": {
+   "class": "gated",
+   "why": "envs/a036_bluesky/spaces.py:246-254 space_host_only: methods between hosts always raise NotAuthorized 'A space credential is required'; docs overview.md line 36: they 'answer NotAuthorized or SpaceNotFound'; the real methods need a space credential or service auth that the account session does not hold (tried with a real created space and all required members)",
+   "last_error": "400 NotAuthorized: A space credential is required"
+  },
+  "com_atproto_space_import_space_meta": {
+   "class": "gated",
+   "why": "envs/a036_bluesky/spaces.py:246-254 space_host_only: methods between hosts always raise NotAuthorized 'A space credential is required'; docs overview.md line 36: they 'answer NotAuthorized or SpaceNotFound'; the real methods need a space credential or service auth that the account session does not hold (tried with a real created space and all required members)",
+   "last_error": "400 NotAuthorized: A space credential is required"
+  },
+  "com_atproto_space_notify_credentials_revoked": {
+   "class": "gated",
+   "why": "envs/a036_bluesky/spaces.py:246-254 space_host_only: methods between hosts always raise NotAuthorized 'A space credential is required'; docs overview.md line 36: they 'answer NotAuthorized or SpaceNotFound'; the real methods need a space credential or service auth that the account session does not hold (tried with a real created space and all required members)",
+   "last_error": "400 NotAuthorized: A space credential is required"
+  },
+  "com_atproto_space_notify_repo_update": {
+   "class": "gated",
+   "why": "envs/a036_bluesky/spaces.py:246-254 space_host_only: methods between hosts always raise NotAuthorized 'A space credential is required'; docs overview.md line 36: they 'answer NotAuthorized or SpaceNotFound'; the real methods need a space credential or service auth that the account session does not hold (tried with a real created space and all required members)",
+   "last_error": "400 NotAuthorized: A space credential is required"
+  },
+  "com_atproto_space_notify_space_update": {
+   "class": "gated",
+   "why": "envs/a036_bluesky/spaces.py:246-254 space_host_only: methods between hosts always raise NotAuthorized 'A space credential is required'; docs overview.md line 36: they 'answer NotAuthorized or SpaceNotFound'; the real methods need a space credential or service auth that the account session does not hold (tried with a real created space and all required members)",
+   "last_error": "400 NotAuthorized: A space credential is required"
+  },
+  "com_atproto_temp_dereference_scope": {
+   "class": "gated",
+   "why": "real references resolve through OAuth permission sets and the world holds none, so InvalidScopeReference is the correct answer",
+   "last_error": "InvalidScopeReference"
+  },
+  "com_atproto_temp_revoke_account_credentials": {
+   "class": "env_bug",
+   "why": "accounts.py:731 handler calls require_admin, but the method is not in auth.ADMIN (auth.py:28) nor under com.atproto.admin., so the default session is never admin (auth.py:95-101 gives it the 'access' kind) and the call always fails with 401; the admin password is not exposed to callers",
+   "last_error": "401 AuthenticationRequired: Authentication Required"
+  },
+  "sign_plc_operation": {
+   "class": "gated",
+   "why": "needs a one-time token the real PDS e-mails; the env keeps mail in an outbox no tool reads (docs/a036_bluesky/overview.md line 35: an e-mailed token is not readable by a caller)",
+   "last_error": ""
+  },
+  "submit_plc_operation": {
+   "class": "gated",
+   "why": "needs a one-time token the real PDS e-mails; the env keeps mail in an outbox no tool reads (docs/a036_bluesky/overview.md line 35)",
+   "last_error": ""
+  },
+  "confirm_email": {
+   "class": "gated",
+   "why": "needs a one-time token the real PDS e-mails; the env keeps mail in an outbox no tool reads (docs/a036_bluesky/overview.md line 35)",
+   "last_error": ""
+  },
+  "delete_account": {
+   "class": "gated",
+   "why": "needs a one-time token the real PDS e-mails; the env keeps mail in an outbox no tool reads (docs/a036_bluesky/overview.md line 35)",
+   "last_error": ""
+  },
+  "dereference_scope": {
+   "class": "gated",
+   "why": "real references resolve through OAuth permission sets and the world holds none, so InvalidScopeReference is the correct answer",
+   "last_error": "InvalidScopeReference"
+  }
+ },
+ "a006_stripe": {
+  "post_issuing_cards": {
+   "class": "gated",
+   "why": "envs/a006_stripe/platform.py:92-96 issuing_card_create always raises 400 parameter_missing 'You need a financial account to create a card' after the cardholder check; overview.md Known limits: Treasury is not onboarded (no financial account can be created: only the v2 list/update routes and treasury create answer generated defaults), Issuing answers generic rules",
+   "last_error": "400 parameter_missing financial_account_v2: You need a financial account to create a card (also with the v2 financial account id from the list)"
+  },
+  "post_refunds_refund_cancel": {
+   "class": "gated",
+   "why": "The route only cancels refunds in status requires_action (tool description: 'Cancels a refund with a status of requires_action'); refunds of the test card payments succeed at once and never enter requires_action (overview.md Known limits: payouts and cards are not simulated beyond test cards); the env answers the real refusal",
+   "last_error": "400 Canceling this refund is unsupported."
+  },
+  "post_terminal_refunds": {
+   "class": "gated",
+   "why": "Tool description: 'Internal endpoint for terminal use'; the env answers the real refusal for API-key callers",
+   "last_error": "400 This endpoint requires a Terminal session key or a Mobile POS user session."
+  },
+  "post_v2_billing_meter_event_stream": {
+   "class": "gated",
+   "why": "Real Stripe serves this route only on meter-events.stripe.com with a meter event session token; api.stripe.com answers the same 404 (error text names the host)",
+   "last_error": "404 To send meter events to a meter event stream, use https://meter-events.stripe.com/v2/billing/meter_event_stream instead of api.stripe.com."
+  },
+  "post_treasury_financial_accounts_financial_account": {
+   "class": "gated",
+   "why": "Treasury is not onboarded on the test account (the env answers 400 'Unrecognized request URL ... Have you onboarded to Treasury?', docs/a006_stripe/overview.md)"
+  },
+  "post_treasury_financial_accounts_financial_account_close": {
+   "class": "gated",
+   "why": "Treasury is not onboarded on the test account (the env answers 400 'Unrecognized request URL ... Have you onboarded to Treasury?', docs/a006_stripe/overview.md)"
+  },
+  "post_treasury_outbound_payments_id_cancel": {
+   "class": "gated",
+   "why": "Treasury is not onboarded on the test account (the env answers 400 'Unrecognized request URL ... Have you onboarded to Treasury?', docs/a006_stripe/overview.md)"
+  },
+  "post_test_helpers_treasury_outbound_payments_id": {
+   "class": "gated",
+   "why": "Treasury is not onboarded on the test account (the env answers 400 'Unrecognized request URL ... Have you onboarded to Treasury?', docs/a006_stripe/overview.md)"
+  },
+  "post_sigma_saved_queries_id": {
+   "class": "gated",
+   "why": "Sigma is not available in test mode and no route creates a saved query (docs/a006_stripe/overview.md)"
+  }
+ },
+ "a018_medusa": {
+  "delete_returns_id_dismiss_items_action_id": {
+   "class": "gated",
+   "why": "envs/a018_medusa/actions.py:65-66 action_remove raises 500 unknown_error for every DELETE /admin/returns/{id}/dismiss-items/{action_id} (measured server answer); reproduced after a full chain: fulfilled order, return, request_items, request, receive, dismiss_items gave a real RECEIVE_DAMAGED_RETURN_ITEM action id",
+   "last_error": "500 An unknown error occurred."
+  },
+  "post_gift_cards": {
+   "class": "gated",
+   "why": "docs/a018_medusa/overview.md line 7/20: everything was measured on a local Medusa 2.18.0 server; features it does not have configured (roles, gift cards, ...) answer what the server answers; the route is in the unserved table (static/absent.json 'unserved')",
+   "last_error": "404 Cannot POST /admin/gift-cards (also with numeric value and real customer, line item and order ids)"
+  },
+  "post_invites_accept": {
+   "class": "env_bug",
+   "why": "The tool schema requires 'token' (required ['token']) but the handler rejects it as a body member: real Medusa takes the invite JWT from the Authorization header and the tool has no authorization parameter, so the schema contradicts the handler and no argument set can succeed (without token: 'missing required token')",
+   "last_error": "400 Invalid request: Unrecognized fields: 'token'"
+  },
+  "post_users_id_roles": {
+   "class": "gated",
+   "why": "docs/a018_medusa/overview.md line 7/20: everything was measured on a local Medusa 2.18.0 server; features it does not have configured (roles, gift cards, ...) answer what the server answers; static/absent.json 'POST /admin/users/{id}/roles' = 400 Field 'roles' is required. Also the tool schema offers 'assignments' while the server asks for 'roles', which the tool does not accept (unknown parameter",
+   "last_error": "400 Invalid request: Field 'roles' is required"
+  },
+  "delete_users_id_roles": {
+   "class": "gated",
+   "why": "docs/a018_medusa/overview.md line 7/20: everything was measured on a local Medusa 2.18.0 server; features it does not have configured (roles, gift cards, ...) answer what the server answers; static/absent.json 'DELETE /admin/users/{id}/roles' = 400 Field 'roles' is required; schema offers 'assignments', server asks for 'roles' (not a tool parameter)",
+   "last_error": "400 Invalid request: Field 'roles' is required"
+  },
+  "delete_users_id_roles_role_id": {
+   "class": "gated",
+   "why": "docs/a018_medusa/overview.md line 7/20: everything was measured on a local Medusa 2.18.0 server; features it does not have configured (roles, gift cards, ...) answer what the server answers; static/absent.json 'DELETE /admin/users/{id}/roles/{role_id}' = 500 unknown error; the world has no roles (a made-up id gives 'Role with id: role_1 was not found')",
+   "last_error": "404 Role with id: role_1 was not found / 500 An unknown error occurred."
+  },
+  "post_products_imports": {
+   "class": "gated",
+   "why": "envs/a018_medusa/links.py import_confirm_missing: the measured server cannot read a file that was never uploaded; no tool can upload a file (post_uploads answers 'No files were uploaded')",
+   "last_error": "500 An unknown error occurred."
+  },
+  "post_products_imports_transaction_id_confirm": {
+   "class": "gated",
+   "why": "envs/a018_medusa/links.py import_not_found: 404 'Transaction ... could not be found.' since no import transaction can be created (post_products_imports always 500)",
+   "last_error": "404 Transaction complete-cart-0002 could not be found."
+  },
+  "post_uploads": {
+   "class": "gated",
+   "why": "envs/a018_medusa/links.py uploads_empty: the real route takes multipart form data; with a JSON body the measured server answers 'No files were uploaded' (the 'files' array of the tool schema is never read, so the handler contradicts the schema)",
+   "last_error": "400 No files were uploaded"
+  },
+  "post_users_me": {
+   "class": "gated",
+   "why": "envs/a018_medusa/links.py user_me_update raises the measured server's 404 'User with id \"me\" not found' unconditionally (RULES entry 'POST /admin/users/me'; overview line 7: measured on Medusa 2.18.0)",
+   "last_error": "404 User with id \"me\" not found"
+  },
+  "post_workflows_executions_workflow_id_run": {
+   "class": "gated",
+   "why": "envs/a018_medusa/links.py workflow_run raises 404 for every id: the measured server registers no custom workflow, so the route has nothing to run",
+   "last_error": "404 Workflow with id \"create-product\" not found."
+  }
+ },
+ "a026_column": {
+  "cards_respond_card_dispute": {
+   "class": "env_bug",
+   "why": "envs/a026_column/cards.py:908-909 dispute_respond needs stage merchant_responded/prearbitration/prearbitration_responded, but no handler ever moves a dispute to those stages (grep 'merchant_responded' finds only this check) and every world dispute is 'initiated' or 'disputed'; created, submitted disputes stay 'disputed'",
+   "last_error": "400 invalid_record_status: The dispute is not waiting for a response. (all 9 world disputes and a freshly submitted one)"
+  },
+  "cards_unblock_card_pin": {
+   "class": "env_bug",
+   "why": "envs/a026_column/cards.py:373 needs pin_status 'blocked', but pin_status is only ever set to 'set' or 'not_set' (cards.py:231,257,360,366,375) and no call (including simulated ATM withdrawals with a wrong cardholder_input) blocks a PIN; all 15 world cards are 'not_set'",
+   "last_error": "400 The PIN of this card is not blocked."
+  },
+  "lending_loan_get_loan_history": {
+   "class": "gated",
+   "why": "after the schema fix (from_date and to_date added, docs.column.com get-loan-summary-history) the call ends in feature_not_enabled because the sandbox leaves the reporting time zone unset (docs/a026_column/overview.md line 37)",
+   "last_error": "feature_not_enabled"
+  },
+  "reporting_schedule_settlement_report": {
+   "class": "gated",
+   "why": "overview.md Known limits: 'Statements, history and settlement reports need the platform's reporting time zone, which the sandbox leaves unset: they answer feature_not_enabled'; envs/a026_column/parties.py:768-776 schedule_report raises it unconditionally; the world has no settlement report, so get has no id",
+   "last_error": "400 feature_not_enabled: The reporting time zone of your platform is not set yet."
+  },
+  "reporting_get_settlement_report": {
+   "class": "gated",
+   "why": "overview.md Known limits: 'Statements, history and settlement reports need the platform's reporting time zone, which the sandbox leaves unset: they answer feature_not_enabled'; envs/a026_column/parties.py:768-776 schedule_report raises it unconditionally; the world has no settlement report, so get has no id",
+   "last_error": "400 validation_error: report not found (list is empty)"
+  },
+  "transfer_local_create_transfer": {
+   "class": "gated",
+   "why": "overview.md Known limits: 'Local transfers and FX trades need non-USD accounts, which the sandbox does not enable'; envs/a026_column/parties.py:335 bank_account_create raises feature_not_enabled 'Non-USD accounts are not enabled for your platform.'; all 67 world accounts are USD, the local transfer needs a non-USD currency and an account of that currency, the FX trade two accounts of different cur",
+   "last_error": "400 currency_not_supported / transfer_invalid_amount: sender and receiver accounts must hold different currencies / resource_not_found"
+  },
+  "transfer_local_receive_local_transfer": {
+   "class": "gated",
+   "why": "overview.md Known limits: 'Local transfers and FX trades need non-USD accounts, which the sandbox does not enable'; envs/a026_column/parties.py:335 bank_account_create raises feature_not_enabled 'Non-USD accounts are not enabled for your platform.'; all 67 world accounts are USD, the local transfer needs a non-USD currency and an account of that currency, the FX trade two accounts of different cur",
+   "last_error": "400 currency_not_supported / transfer_invalid_amount: sender and receiver accounts must hold different currencies / resource_not_found"
+  },
+  "transfer_fxtrade_create_fx_trade": {
+   "class": "gated",
+   "why": "overview.md Known limits: 'Local transfers and FX trades need non-USD accounts, which the sandbox does not enable'; envs/a026_column/parties.py:335 bank_account_create raises feature_not_enabled 'Non-USD accounts are not enabled for your platform.'; all 67 world accounts are USD, the local transfer needs a non-USD currency and an account of that currency, the FX trade two accounts of different cur",
+   "last_error": "400 currency_not_supported / transfer_invalid_amount: sender and receiver accounts must hold different currencies / resource_not_found"
+  },
+  "transfer_fxtrade_book_fx_trade": {
+   "class": "gated",
+   "why": "overview.md Known limits: 'Local transfers and FX trades need non-USD accounts, which the sandbox does not enable'; envs/a026_column/parties.py:335 bank_account_create raises feature_not_enabled 'Non-USD accounts are not enabled for your platform.'; all 67 world accounts are USD, the local transfer needs a non-USD currency and an account of that currency, the FX trade two accounts of different cur",
+   "last_error": "400 currency_not_supported / transfer_invalid_amount: sender and receiver accounts must hold different currencies / resource_not_found"
+  },
+  "transfer_fxtrade_cancel_fx_trade": {
+   "class": "gated",
+   "why": "overview.md Known limits: 'Local transfers and FX trades need non-USD accounts, which the sandbox does not enable'; envs/a026_column/parties.py:335 bank_account_create raises feature_not_enabled 'Non-USD accounts are not enabled for your platform.'; all 67 world accounts are USD, the local transfer needs a non-USD currency and an account of that currency, the FX trade two accounts of different cur",
+   "last_error": "400 currency_not_supported / transfer_invalid_amount: sender and receiver accounts must hold different currencies / resource_not_found"
+  }
+ },
+ "a033_appium_android": {
+  "get_url": {
+   "class": "gated",
+   "why": "the emulator driver answers 'Method has not yet been implemented' for these W3C calls (measured by the hand pass)",
+   "last_error": ""
+  },
+  "execute_async": {
+   "class": "gated",
+   "why": "the emulator driver answers 'Method has not yet been implemented' for these W3C calls (measured by the hand pass)",
+   "last_error": ""
+  },
+  "set_alert_text": {
+   "class": "gated",
+   "why": "the emulator driver answers 'Method has not yet been implemented' for these W3C calls (measured by the hand pass)",
+   "last_error": ""
+  },
+  "get_alert_text": {
+   "class": "gated",
+   "why": "no alert is present on the emulator screen: 'No alert is present on the screen'",
+   "last_error": ""
+  },
+  "mobile_accept_alert": {
+   "class": "gated",
+   "why": "no alert is present on the emulator screen: 'No alert is present on the screen'",
+   "last_error": ""
+  },
+  "mobile_dismiss_alert": {
+   "class": "gated",
+   "why": "no alert is present on the emulator screen: 'No alert is present on the screen'",
+   "last_error": ""
+  },
+  "post_accept_alert": {
+   "class": "gated",
+   "why": "no alert is present on the emulator screen: 'No alert is present on the screen'",
+   "last_error": ""
+  },
+  "post_dismiss_alert": {
+   "class": "gated",
+   "why": "no alert is present on the emulator screen: 'No alert is present on the screen'",
+   "last_error": ""
+  },
+  "mobile_get_chrome_capabilities": {
+   "class": "gated",
+   "why": "need a web view context, which the emulator world does not hold",
+   "last_error": ""
+  },
+  "mobile_viewport_element_rect": {
+   "class": "gated",
+   "why": "need a web view context, which the emulator world does not hold",
+   "last_error": ""
+  },
+  "mobile_nfc": {
+   "class": "gated",
+   "why": "'Cannot turn off the NFC adapter': the emulator has no NFC",
+   "last_error": ""
+  },
+  "mobile_reset_geolocation": {
+   "class": "gated",
+   "why": "the driver says it does not work on emulators",
+   "last_error": ""
+  },
+  "mobile_start_screen_streaming": {
+   "class": "gated",
+   "why": "needs gst-inspect-1.0, which the host lacks",
+   "last_error": ""
+  },
+  "mobile_install_app": {
+   "class": "gated",
+   "why": "the apk path does not exist or is not accessible: the device holds no apk file",
+   "last_error": ""
+  },
+  "mobile_install_multiple_apks": {
+   "class": "gated",
+   "why": "the apk path does not exist or is not accessible: the device holds no apk file",
+   "last_error": ""
+  },
+  "install_app": {
+   "class": "gated",
+   "why": "the apk path does not exist or is not accessible: the device holds no apk file",
+   "last_error": ""
+  },
+  "keys": {
+   "class": "ours",
+   "why": "no focused element exists in the screens tried (Settings); a better UI chain may reach an EditText",
+   "last_error": ""
+  },
+  "active": {
+   "class": "ours",
+   "why": "no focused element exists in the screens tried (Settings); a better UI chain may reach an EditText",
+   "last_error": ""
+  },
+  "mobile_stop_service": {
+   "class": "ours",
+   "why": "'Service not stopped: was not running' even after mobile_start_service on the Settings activity",
+   "last_error": ""
+  }
+ },
+ "n128_company_registry": {
+  "get_corporate_officer_disqualifications": {
+   "class": "env_bug",
+   "why": "search_disqualified_officers finds only natural disqualified officers; the world holds no corporate disqualified officer, so no id exists for this route",
+   "last_error": ""
+  }
+ },
+ "a016_duffel": {
+  "cars_create_quote": {
+   "class": "gated",
+   "why": "docs/a016_duffel/overview.md line 19: 'cars never offer rates, so a quote or booking cannot follow'; envs/a016_duffel/cars.py: op_cars_create_search answers rates: [], op_cars_create_quote always raises validation_format on rate_id, create/update booking always end in not_found()",
+   "last_error": "Field 'rate_id' has invalid format"
+  },
+  "cars_create_booking": {
+   "class": "gated",
+   "why": "docs/a016_duffel/overview.md line 19: 'cars never offer rates, so a quote or booking cannot follow'; envs/a016_duffel/cars.py: op_cars_create_search answers rates: [], op_cars_create_quote always raises validation_format on rate_id, create/update booking always end in not_found()",
+   "last_error": "not_found (after body validation)"
+  },
+  "cars_update_booking": {
+   "class": "gated",
+   "why": "docs/a016_duffel/overview.md line 19: 'cars never offer rates, so a quote or booking cannot follow'; envs/a016_duffel/cars.py: op_cars_create_search answers rates: [], op_cars_create_quote always raises validation_format on rate_id, create/update booking always end in not_found()",
+   "last_error": "not_found (after 'users' required check)"
+  }
+ },
+ "l003_fiction_fandom": {
+  "kitsu_update_block": {
+   "class": "gated",
+   "why": "envs/l003_fiction_fandom/kitsu_social.py:665 block_policy: update is allowed only for community_mod (tool description: 'moderators only'); the world's users hold no community_mod/admin role (only 'banned' on 900103) and no tool grants roles; owner token on block 41002 answers 403 'You don't have permission to update this block.'",
+   "last_error": "403 Update Forbidden"
+  }
+ },
+ "plaid": {
+  "processor_bank_transfer_create": {
+   "class": "gated",
+   "why": "envs/plaid/validate.py:28 ROUTE_REFUSALS: '/processor/bank_transfer/create' answers 404 NOT_FOUND 'invalid route' as the live gateway does (tool description says '(Obsolete)'); with amount as string '10.00' and a real processor token the same refusal is returned",
+   "last_error": "404 invalid route: /processor/bank_transfer/create"
+  },
+  "consumer_report_pdf_get": {
+   "class": "gated",
+   "why": "envs/plaid/validate.py:28 ROUTE_REFUSALS: '/consumer_report/pdf/get' answers 404 NOT_FOUND 'invalid route: /consumer_report/pdf/get' (a recorded gateway answer for a route the API no longer serves)",
+   "last_error": "404 invalid route: /consumer_report/pdf/get"
+  },
+  "asset_report_refresh": {
+   "class": "ours",
+   "why": "envs/plaid/risk.py:341-344: refresh answers INVALID_PARENT until the report has been polled 3 times (polls counted only by asset_report_get/other reads that raise PRODUCT_NOT_READY with keep_writes). Verified by hand in r3_18.py: sandbox_public_token_create(assets) -> exchange -> asset_report_create -> 3 refused asset_report_get -> 4th get ok -> asset_report_refresh returns a new token. A recipe c",
+   "last_error": "400 INVALID_PARENT the parent report is still being generated"
+  }
+ },
+ "zuora_billing": {
+  "post_run_workflow": {
+   "class": "env_bug",
+   "why": "schema says workflow_id is an integer, the only workflow in the world has id '2c92c0f8000000000000000000008420' (string; get_workflow takes a string) with workflowId 1; the handler looks the key up as an id: integer 1 -> \"Cannot find entity by key: '1'.\", the hex string -> \"'workflow_id': expected integer, got string\"; post_workflow_import creates no stored workflow",
+   "last_error": "Cannot find entity by key: '1'."
+  },
+  "put_custom_fieldson_revenue_items_by_revenue_event": {
+   "class": "env_bug",
+   "why": "the schema of revenueItems[] items allows only accountingPeriodName; the docs text says 'Include at least one custom field' but any custom field name is refused with \"revenueItems[0].item.: unknown parameter 'Custom_Field__c'\", so no meaningful call can be made. With a world id ('2c92c0f8000000000000000000009563' event, '...9564' schedule) and only accountingPeriodName the call returns success but",
+   "last_error": "revenueItems[0].item.: unknown parameter 'Custom_Field__c'"
+  },
+  "put_custom_fieldson_revenue_items_by_revenue_schedule": {
+   "class": "env_bug",
+   "why": "the schema of revenueItems[] items allows only accountingPeriodName; the docs text says 'Include at least one custom field' but any custom field name is refused with \"revenueItems[0].item.: unknown parameter 'Custom_Field__c'\", so no meaningful call can be made. With a world id ('2c92c0f8000000000000000000009563' event, '...9564' schedule) and only accountingPeriodName the call returns success but",
+   "last_error": "revenueItems[0].item.: unknown parameter 'Custom_Field__c'"
+  }
+ },
+ "a019_zammad": {
+  "list_knowledge_bases": {
+   "class": "gated",
+   "why": "spec description: 'List the knowledge bases (the route answers 404). GET /api/v1/knowledge_bases/manage'; envs/a019_zammad/engine.py:33 NO_ACTION lists GET /api/v1/knowledge_bases/manage as a route without an action in the controller (Rails 404); kb.py kb_manage_list always raises 404 Not Found",
+   "last_error": "404 Not Found"
+  },
+  "sets_reports_post": {
+   "class": "env_bug",
+   "why": "handler envs/a019_zammad/security.py report_params needs profile/profile_id, metric, timeRange, year/month/day and downloadBackendSelected, but the tool schema accepts only downloadBackendSelected (+from_user): 'unknown parameter metric'; even a complete call would end in 500 \"undefined method 'delete' for nil\" because no search server exists (docs overview Known limits: 'Reports need one and refu",
+   "last_error": "Required parameter 'profile' is missing."
+  },
+  "post_http_logs": {
+   "class": "env_bug",
+   "why": "handler channels.py http_log_create needs facility, direction, method, url, request, response, but the tool schema has only from_user: 'arguments: unknown parameter facility'; no call can pass the required body",
+   "last_error": "Facility is not included in the list"
+  },
+  "post_getting_started_base": {
+   "class": "gated",
+   "why": "envs/a019_zammad/channels.py getting_started_base always raises 403 'Authentication required'; get_getting_started shows setup_done true in the normal world (the real route refuses once the system is set up)",
+   "last_error": "403 Authentication required"
+  },
+  "post_channels_admin_whatsapp": {
+   "class": "gated",
+   "why": "WhatsApp channel creation is refused as the live Graph API refuses any token (channels.py whatsapp_create: 'asks the Graph API about the phone number, which refuses every token a caller can make up'); get_channels_admin_whatsapp returns channel_ids [] and no fixture holds a WhatsApp::Business channel",
+   "last_error": "missing keyword: :access_token / Invalid OAuth access token"
+  },
+  "post_channels_admin_whatsapp_preload": {
+   "class": "gated",
+   "why": "WhatsApp channel creation is refused as the live Graph API refuses any token (channels.py whatsapp_create: 'asks the Graph API about the phone number, which refuses every token a caller can make up'); get_channels_admin_whatsapp returns channel_ids [] and no fixture holds a WhatsApp::Business channel",
+   "last_error": "The required parameter 'access_token' is missing."
+  },
+  "enable_channels_admin_whatsapp": {
+   "class": "gated",
+   "why": "WhatsApp channel creation is refused as the live Graph API refuses any token (channels.py whatsapp_create: 'asks the Graph API about the phone number, which refuses every token a caller can make up'); get_channels_admin_whatsapp returns channel_ids [] and no fixture holds a WhatsApp::Business channel",
+   "last_error": "Couldn't find Channel with id=1"
+  },
+  "disable_channels_admin_whatsapp": {
+   "class": "gated",
+   "why": "WhatsApp channel creation is refused as the live Graph API refuses any token (channels.py whatsapp_create: 'asks the Graph API about the phone number, which refuses every token a caller can make up'); get_channels_admin_whatsapp returns channel_ids [] and no fixture holds a WhatsApp::Business channel",
+   "last_error": "Couldn't find Channel with id=1"
+  },
+  "update_channels_admin_whatsapp": {
+   "class": "gated",
+   "why": "WhatsApp channel creation is refused as the live Graph API refuses any token (channels.py whatsapp_create: 'asks the Graph API about the phone number, which refuses every token a caller can make up'); get_channels_admin_whatsapp returns channel_ids [] and no fixture holds a WhatsApp::Business channel",
+   "last_error": "Couldn't find Channel with id=1"
+  },
+  "patch_channels_admin_whatsapp": {
+   "class": "gated",
+   "why": "WhatsApp channel creation is refused as the live Graph API refuses any token (channels.py whatsapp_create: 'asks the Graph API about the phone number, which refuses every token a caller can make up'); get_channels_admin_whatsapp returns channel_ids [] and no fixture holds a WhatsApp::Business channel",
+   "last_error": "Couldn't find Channel with id=1"
+  },
+  "delete_channels_admin_whatsapp": {
+   "class": "gated",
+   "why": "WhatsApp channel creation is refused as the live Graph API refuses any token (channels.py whatsapp_create: 'asks the Graph API about the phone number, which refuses every token a caller can make up'); get_channels_admin_whatsapp returns channel_ids [] and no fixture holds a WhatsApp::Business channel",
+   "last_error": "Couldn't find Channel with id=1"
+  },
+  "verify_webhook_channels_whatsapp": {
+   "class": "gated",
+   "why": "channels.py whatsapp_webhook_verify always raises 422 'The WhatsApp channel webhook configuration could not be verified.' (no WhatsApp channel can exist)",
+   "last_error": "The WhatsApp channel webhook configuration could not be verified."
+  },
+  "perform_webhook_channels_whatsapp": {
+   "class": "gated",
+   "why": "channels.py whatsapp_webhook_perform always raises 500 'The WhatsApp channel webhook payload could not be processed.' (no WhatsApp channel can exist)",
+   "last_error": "Error ID ...: Please contact your administrator."
+  },
+  "retry_whatsapp_attachment_download_ticket_articles": {
+   "class": "gated",
+   "why": "needs a WhatsApp ticket article, which needs a WhatsApp channel (cannot be created, see post_channels_admin_whatsapp); handler answers 'The retried attachment download failed.'",
+   "last_error": "The retried attachment download failed."
+  },
+  "enable_channels_admin_microsoft_graph": {
+   "class": "gated",
+   "why": "no MicrosoftGraph::Account channel exists: get_channels_admin_microsoft_graph returns channel_ids [] in the world, no fixture holds one, no tool creates one (it needs a real Microsoft OAuth sign-in; the env only has enable/disable/folders/group/inbound/verify/get/delete on an existing channel)",
+   "last_error": "Couldn't find Channel with id=1"
+  },
+  "disable_channels_admin_microsoft_graph": {
+   "class": "gated",
+   "why": "no MicrosoftGraph::Account channel exists: get_channels_admin_microsoft_graph returns channel_ids [] in the world, no fixture holds one, no tool creates one (it needs a real Microsoft OAuth sign-in; the env only has enable/disable/folders/group/inbound/verify/get/delete on an existing channel)",
+   "last_error": "Couldn't find Channel with id=1"
+  },
+  "delete_channels_admin_microsoft_graph": {
+   "class": "gated",
+   "why": "no MicrosoftGraph::Account channel exists: get_channels_admin_microsoft_graph returns channel_ids [] in the world, no fixture holds one, no tool creates one (it needs a real Microsoft OAuth sign-in; the env only has enable/disable/folders/group/inbound/verify/get/delete on an existing channel)",
+   "last_error": "Couldn't find Channel with id=1"
+  },
+  "folders_channels_admin_microsoft_graph": {
+   "class": "gated",
+   "why": "no MicrosoftGraph::Account channel exists: get_channels_admin_microsoft_graph returns channel_ids [] in the world, no fixture holds one, no tool creates one (it needs a real Microsoft OAuth sign-in; the env only has enable/disable/folders/group/inbound/verify/get/delete on an existing channel)",
+   "last_error": "Could not find the channel."
+  },
+  "group_channels_admin_microsoft_graph": {
+   "class": "gated",
+   "why": "no MicrosoftGraph::Account channel exists: get_channels_admin_microsoft_graph returns channel_ids [] in the world, no fixture holds one, no tool creates one (it needs a real Microsoft OAuth sign-in; the env only has enable/disable/folders/group/inbound/verify/get/delete on an existing channel)",
+   "last_error": "undefined method 'group_id=' for nil"
+  },
+  "inbound_channels_admin_microsoft_graph": {
+   "class": "gated",
+   "why": "no MicrosoftGraph::Account channel exists: get_channels_admin_microsoft_graph returns channel_ids [] in the world, no fixture holds one, no tool creates one (it needs a real Microsoft OAuth sign-in; the env only has enable/disable/folders/group/inbound/verify/get/delete on an existing channel)",
+   "last_error": "undefined method 'refresh_xoauth2!' for nil"
+  },
+  "verify_channels_admin_microsoft_graph": {
+   "class": "gated",
+   "why": "no MicrosoftGraph::Account channel exists: get_channels_admin_microsoft_graph returns channel_ids [] in the world, no fixture holds one, no tool creates one (it needs a real Microsoft OAuth sign-in; the env only has enable/disable/folders/group/inbound/verify/get/delete on an existing channel)",
+   "last_error": "undefined method 'options' for nil"
+  },
+  "get_taskbar": {
+   "class": "gated",
+   "why": "envs/a019_zammad/extras.py:434 records that the real show action fails on every request with undefined method 'match' for nil",
+   "last_error": "undefined method 'match' for nil"
+  },
+  "fetch_external_data_source": {
+   "class": "gated",
+   "why": "a recorded answer from the real server (envs/a019_zammad/fixed.py: fetch_1? on ExternalDataSourcePolicy)",
+   "last_error": "undefined method 'fetch_1?' for an instance of ExternalDataSourcePolicy"
+  },
+  "text_tools_ai_assistance": {
+   "class": "gated",
+   "why": "with input, the real server answers 'This feature is not enabled.' until an AI provider is configured (docs/a019_zammad overview, ai provider setting)",
+   "last_error": "undefined method 'ai_analytics_run' for nil"
+  },
+  "inbound_channels_google": {
+   "class": "gated",
+   "why": "real Zammad calls refresh_xoauth2! against Google with the stored token before reading the mailbox; the env now reaches that handler and answers the real 422 'Authentication failed.' because no live token or reachable Google host exists (zammad world-seed test)",
+   "last_error": "undefined method 'refresh_xoauth2!' for nil"
+  },
+  "inbound_channels_microsoft365": {
+   "class": "gated",
+   "why": "real Zammad calls refresh_xoauth2! against Microsoft with the stored token before reading the mailbox; the env now reaches that handler and answers the real 422 'Authentication failed.' because no live token or reachable Microsoft host exists (zammad world-seed test)",
+   "last_error": "undefined method 'refresh_xoauth2!' for nil"
+  }
+ },
+ "a028_alpaca_broker": {
+  "get_v1_transfers_jit_reports": {
+   "class": "gated",
+   "why": "envs/a028_alpaca_broker/products.py:326-329 always raises 422 {code 40010001, 'failed to parse request'} (a recorded sandbox answer; the sandbox correspondent has no JIT report configuration); tool text: 'Availability depends on the correspondent's JIT configuration'; docs overview says refusals were taken from ~490 recorded sandbox calls. Tried report_type jit_trades_v2 and daily_summary with ass",
+   "last_error": "422 failed to parse request"
+  },
+  "get_v1beta1_logos_symbol": {
+   "class": "gated",
+   "why": "envs/a028_alpaca_broker/reference.py:261-263 always raises 404 'Not Found' (recorded sandbox answer; tool text: 'Logo API pricing: reach out to sales', i.e. a paid add-on the sandbox correspondent lacks)",
+   "last_error": "404 Not Found"
+  }
+ },
+ "a011_tmforum": {
+  "tmf688_event_retrieve_event": {
+   "class": "env_bug",
+   "why": "tmf688_event_create_event returns an Event with no id and stores nothing: tmf688_event_list_event(topicId) stays [] for every topic after a create, and the world holds no TMF688.event rows, so no event id exists to retrieve",
+   "last_error": "with id <uuid> not found"
+  }
+ },
+ "a008_exa": {
+  "monitors_runs_get": {
+   "class": "env_bug",
+   "why": "a webset monitor is created with monitors_create but monitors_runs_list stays empty: nothing in the env fires the monitor's cron cadence and trigger_monitor belongs to the other monitor family, so no run id can exist",
+   "last_error": ""
+  }
+ },
+ "a020_seafile": {
+  "put_api_v2_1_wiki2_wiki_id_page_page_id": {
+   "class": "gated",
+   "why": "with a wiki and page created the call answers 403 'Feature disabled.' (rule SF-11): the page update is disabled on this server edition",
+   "last_error": "Feature disabled."
+  }
+ },
+ "bunq_banking": {
+  "create_server_error": {
+   "class": "gated",
+   "why": "the real endpoint 'will always throw an error' (docs/bunq_banking/tools.md:352); the env answers the 500 and tests/envs/test_bunq_banking_release.py:161 asserts it",
+   "last_error": "An unexpected error occurred on the bunq server."
+  }
+ }
+}
