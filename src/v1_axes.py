@@ -23,7 +23,7 @@ def capabilities(conglomerates, probes):
     return caps
 
 
-def draw(rng, config, caps, force=None):
+def draw(rng, config, caps, force=None, only_perturbed=False):
     """One episode's axis values. `force`: axis -> value, used by the smoke test to exercise every code path (it must be allowed by `caps`).
     Returns {axis: value, ..., "depth": int, "menu": str, "disclosure": str, "blocked": [axes drawn perturbed that the env cannot do]}."""
     settings = config["generation"]["axes"]
@@ -39,6 +39,12 @@ def draw(rng, config, caps, force=None):
             blocked.append(name)
             wanted = False
         out[name] = wanted
+    if only_perturbed and not force:                # exactly one of the axes with a benchmark counterpart, as in BFCL's separate categories
+        choices = {n: w for n, w in settings["exclusive"].items() if caps[n]}
+        chosen = pick(rng, choices) if choices else None
+        for name in settings["exclusive"]:
+            out[name] = name == chosen
+        blocked = [n for n in settings["exclusive"] if not caps[n]]
     out["depth"] = pick_depth(rng, settings["depth"])
     out["menu"] = pick(rng, settings["menu"])
     out["disclosure"] = pick(rng, settings["disclosure"])

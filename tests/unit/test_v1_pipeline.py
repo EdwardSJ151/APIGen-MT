@@ -989,3 +989,86 @@ def test_a_fresh_clone_reads_the_generation_inputs_from_the_env_repo(tmp_path, m
         assert set(loaded) == {"a003_smartcar"}, name
     assert v1_cli.load_stage(config, "probe")["a003_smartcar"]["env"] == "a003_smartcar"
     assert arms.load_callable(tmp_path, "a003_smartcar", ROOT)
+
+
+def test_only_what_the_user_alone_knows_is_withheld():
+    assert construct.lookup_value("projectKey", "OPS-1") and construct.lookup_value("issueIdOrKey", "OPS-1") and construct.lookup_value("id", "10005")
+    assert construct.lookup_value("name", "a1b2c3d4-0000-4000-8000-000000000002")
+    assert not construct.lookup_value("name", "Customer Support Projects") and not construct.lookup_value("amount", 250) and not construct.lookup_value("title", "Q3 plan")
+    bp = {"turns": [{"expected_behavior": "act", "user_text": "Move OPS-1 to project OPS and call it Harbour plan, budget 4500",
+                     "expected_calls": [{"tool": "t", "args": {"issueIdOrKey": "OPS-1", "name": "Harbour plan", "budget": 4500}}]}]}
+    assert sorted(name for _, _, name, _ in construct.withheld_candidates(bp)) == ["budget", "name"]
+
+
+def test_optional_free_text_the_user_never_said_is_not_expected():
+    menu = [{"env_id": "e", "tool": "make", "parameters": {"required": ["name"], "properties": {"name": {}, "description": {}, "mode": {"enum": ["a", "b"]}, "maxResults": {}, "flag": {}}}}]
+    bp = {"envs": [{"env_id": "e"}], "turns": [{"user_text": "Create Harbour plan in mode a, please", "expected_calls": [
+        {"tool": "make", "args": {"name": "Harbour plan", "description": "d", "mode": "b", "maxResults": 50, "flag": True}}]}]}
+    assert construct.drop_unstated(bp, menu) == 2
+    assert bp["turns"][0]["expected_calls"][0]["args"] == {"name": "Harbour plan", "mode": "b", "flag": True}
+    kept = {"envs": [{"env_id": "e"}], "turns": [{"user_text": "Create Harbour plan with description d", "expected_calls": [{"tool": "make", "args": {"name": "Harbour plan", "description": "d"}}]}]}
+    assert construct.drop_unstated(kept, menu) == 0
+
+
+def test_a_tool_is_held_out_from_the_first_turn_and_a_write_is_preferred():
+    turns = [{"user_text": "read", "expected_behavior": "act", "expected_calls": [{"tool": "look", "args": {}, "class": "read"}]},
+             {"user_text": "change", "expected_behavior": "act", "expected_calls": [{"tool": "look2", "args": {}, "class": "read"}, {"tool": "edit", "args": {}, "class": "write"}]}]
+    bp = bpm.new_blueprint("mt_state", [{"env_id": "e"}], {}, "base", [], turns, "v1")
+    for seed in range(8):
+        out = bpm.miss_func_variant(bp, random.Random(seed))
+        assert out["turns"][0]["menu_delta"]["remove"] and "refuse_missing_tool" in {t["expected_behavior"] for t in out["turns"]}
+        refused = next(t for t in out["turns"] if t["expected_behavior"] == "refuse_missing_tool")
+        restored = next(t for t in out["turns"] if t.get("menu_delta", {}).get("restore"))
+        assert restored["menu_delta"]["restore"] == out["turns"][0]["menu_delta"]["remove"] and out["turns"].index(restored) == out["turns"].index(refused) + 1
+    assert {bpm.miss_func_variant(bp, random.Random(s))["turns"][0]["menu_delta"]["remove"][0] for s in range(12)} == {"look", "edit"} - {"look"} | set()
+
+
+def test_only_perturbed_draws_exactly_one_benchmark_grounded_axis():
+    config = axes_config()
+    config["generation"]["axes"]["exclusive"] = {"withheld": 0.35, "tool_unavailable": 0.30, "large_results": 0.35}
+    config["generation"]["axes"]["chance"].update({"failure": 0.0, "no_call_turn": 0.0, "strip_enums": 0.0})
+    drawn = [axes_mod.draw(random.Random(i), config, ALL_CAPS, only_perturbed=True) for i in range(3000)]
+    assert all(len(axes_mod.perturbed(a)) == 1 for a in drawn)
+    assert all(not (a["failure"] or a["no_call_turn"] or a["strip_enums"]) for a in drawn)
+    shares = {n: sum(a[n] for a in drawn) / 3000 for n in ("withheld", "tool_unavailable", "large_results")}
+    assert abs(shares["tool_unavailable"] - 0.30) < 0.03 and abs(shares["withheld"] - 0.35) < 0.03
+    limited = [axes_mod.draw(random.Random(i), config, {**ALL_CAPS, "large_results": False, "withheld": False}, only_perturbed=True) for i in range(200)]
+    assert all(a["tool_unavailable"] and not a["large_results"] for a in limited)
+    none = axes_mod.draw(random.Random(1), config, {**ALL_CAPS, "large_results": False, "withheld": False, "tool_unavailable": False}, only_perturbed=True)
+    assert axes_mod.perturbed(none) == []
+
+
+@needs_envs
+def test_an_unresolved_reference_shows_what_the_earlier_answer_looked_like():
+    bp = smartcar_blueprint()
+    bp["turns"][1]["expected_calls"][0]["args"] = {"id": {"$ref": "1#/result/zzz_not_a_field"}}
+    _, error = bpm.reference_run(ROOT, bp)
+    assert "unresolved reference" in error and "that call's answer starts" in error
+
+
+def test_a_constant_of_the_products_own_vocabulary_is_not_said_word_for_word():
+    turn = {"expected_calls": [{"tool": "x", "args": {"assigneeType": "PROJECT_LEAD", "state": "ENABLED", "name": "Harbour plan", "code": "OPS"}}]}
+    assert construct.must_state(turn) == ["Harbour plan", "OPS"]
+
+
+def test_a_withheld_value_is_left_out_not_replaced_by_a_placeholder():
+    for bad in ("Create a scheme called X, description: <ask me>", "Rename it to [new name]", "Set the limit to {value}", "Amount: TBD", "Due date ???"):
+        assert construct.PLACEHOLDER.search(bad), bad
+    for good in ("Create a scheme called X and give it a description later", "Use the 2 < 3 rule and a>b", "Tag it ASAP"):
+        assert not construct.PLACEHOLDER.search(good), good
+
+
+def test_a_date_is_said_when_the_text_names_the_day_in_any_usual_way():
+    for text in ("book it for dec 15", "on december 15th please", "the 15th of december", "15 dec works", "for 12/15", "2026-12-15 is fine"):
+        assert construct.date_said("2026-12-15", text) or "2026-12-15" in text, text
+    assert not construct.date_said("2026-12-15", "sometime in december") and not construct.date_said("2026-12-15", "on dec 16")
+    assert not construct.date_said("not a date", "dec 15")
+
+
+def test_a_filler_in_a_text_field_is_sent_back_but_a_real_short_value_is_not():
+    def plan(args):
+        return {"turns": [{"expected_calls": [{"tool": "t", "args": args}]}]}
+    for bad in ({"description": "a"}, {"body": {"levels": [{"name": "x", "description": "d2"}]}}, {"title": "b"}):
+        assert construct.filler_problem(plan(bad)), bad
+    for good in ({"name": "L1"}, {"description": "Weekly sync notes"}, {"limit": 5}, {"mode": "a"}, {"key": "x"}):
+        assert construct.filler_problem(plan(good)) is None, good

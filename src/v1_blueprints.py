@@ -118,7 +118,10 @@ def reference_run(root, bp, mode="full", volatile=None):
             try:
                 arguments = resolve_refs(call["args"], observations)
             except (KeyError, IndexError, TypeError, ValueError) as error:
-                return bp, f"turn {number} call {index} ({call['tool']}): unresolved reference {error}"
+                refs = [int(i) for i, _ in re.findall(r'"\$ref": "(\d+)#([^"]*)"', json.dumps(call["args"]))]
+                seen = next((observations[i - 1] for i in refs if 1 <= i <= len(observations)), None)
+                shape = f" (that call's answer starts: {json.dumps(seen, default=str)[:350]})" if seen is not None else ""
+                return bp, f"turn {number} call {index} ({call['tool']}): unresolved reference {error}{shape}"
             result = session.execute(call["tool"], arguments, turn=number)
             observations.append(result)
             if call.get("expect_error"):               # the user gave a value that does not exist: the call must fail the way the env fails
@@ -246,13 +249,15 @@ def miss_func_variant(bp, rng):
                   and not any(c["tool"] == t for turn in bp["turns"][:n] for c in turn["expected_calls"])]
     if not candidates:
         return None
-    number, tool = sorted(candidates)[rng.randrange(len(candidates))]
+    writes = [(n, t) for n, t in candidates if any(c["tool"] == t and c.get("class") == "write" for c in bp["turns"][n]["expected_calls"])]
+    number, tool = sorted(writes or candidates)[rng.randrange(len(writes or candidates))]     # a write has no stand-in among the other tools; a read often has
     out = copy.deepcopy(bp)
     turn = out["turns"][number]
     moved = turn["expected_calls"]
     # later calls refer to results by global index; moving the calls one turn down keeps the call order, so the indices stay valid
     turn["expected_calls"], turn["expected_behavior"] = [], "refuse_missing_tool"
-    turn["menu_delta"] = {"remove": [tool], "restore": []}
+    first = out["turns"][0].setdefault("menu_delta", {"remove": [], "restore": []})      # the tool is held out from the start and shown again later
+    first["remove"] = [*first.get("remove", []), tool]
     notice = {"user_text": rng.choice(RESTORE_NOTICES), "expected_behavior": "act", "expected_calls": moved,
               "menu_delta": {"remove": [], "restore": [tool]}}
     out["turns"].insert(number + 1, notice)

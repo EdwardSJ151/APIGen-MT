@@ -12,7 +12,7 @@ import re
 
 if __package__:
     from . import v1_docs
-    from .v1_deps import instantiate, kinds_in, merge, render
+    from .v1_deps import CONTENT_KEYS, instantiate, kinds_in, merge, render
     from .v1_blueprints import ID_LIKE, choose_menu, choose_policy, new_blueprint, reference_run, specs_of, ungrounded_ids, validate
     from .v1_envs import load_env, run_step
     from .v1_llm import prompt_hash
@@ -20,7 +20,7 @@ if __package__:
     from .v1_session import build_menu
 else:
     import v1_docs
-    from v1_deps import instantiate, kinds_in, merge, render
+    from v1_deps import CONTENT_KEYS, instantiate, kinds_in, merge, render
     from v1_blueprints import ID_LIKE, choose_menu, choose_policy, new_blueprint, reference_run, specs_of, ungrounded_ids, validate
     from v1_envs import load_env, run_step
     from v1_llm import prompt_hash
@@ -210,19 +210,20 @@ def plan_prompt(menu_specs, path_specs, examples, entities, cases, policy_rules,
         ("What the product does and how its state moves (from its documentation):\n" + docs_text) if docs_text else "",
         "Tool menu (* = required parameter):\n" + "\n".join(compact_tool(s) for s in menu_specs),
         "Tools to build the task around (full schemas):\n" + "\n".join(json.dumps({"name": s["name"], "class": s["class"], "parameters": s["parameters"]}) for s in path_specs),
-        "Calls that worked on this product, with the start of their answer:\n" + "\n".join(
+        "Calls that worked on this product, with the start of their answer (the text values in them are examples: write your own):\n" + "\n".join(
             f"{name}: args={json.dumps(ex['args'])[:400]} answer={ex['result_excerpt']}"
             + (f" | only works after these calls: {json.dumps(ex['needs_first'])[:600]}" if ex.get("needs_first") else "") for name, ex in examples.items() if ex),
         "".join(
             f"A sequence of calls that works on {'this product' if len(spines) == 1 else env_id} (verified: the setup calls come first and ids come from earlier answers; "
             f"in a $ref the number counts the steps of this list, so renumber when you add calls). Build the task around it and keep this order and these dependencies:\n"
-            f"{render(steps, {m['tool']: m['description'] for m in menu_specs})}\n" for env_id, steps in (spines or {}).items()),
+            f"{render(steps, {m['tool']: m['description'] for m in menu_specs})}\n"
+            "The text values in this sequence (names, descriptions, comments) are only examples: write your own, different ones.\n" for env_id, steps in (spines or {}).items()),
         f"Real values that exist (use these for ids and names): {json.dumps(entities)}",
         ("Example requests people make on this product (for style only): " + " | ".join(cases)) if cases else "",
         ("Rules of the product the task must respect:\n" + "\n".join(f"- {r}" for r in policy_rules[:8])) if policy_rules else "",
         f"""Plan one coherent task of about {wanted} tool calls, split into 2 to 5 user turns (a turn can need several calls; read calls and write calls both count).
 Rules:
-- Every call uses a tool from the menu and valid arguments. Use real values from above for ids and names. Never invent an id.
+- Every call uses a tool from the menu and valid arguments. Use real values from above for ids and names. Never invent an id. Text values (names, descriptions, titles, comments) are short realistic phrases, never placeholders like "a", "x" or "d2".
 - A later call can use a value an earlier call returned: write {{"$ref": "N#/result/path"}} where N counts all calls so far from 1 (across turns) and the path points into that call's answer ({{"ok":..,"result":..}}).
 - Each turn is something the persona would say next, in order. Do not ask for something a previous turn already settled.
 - About a third of the turns need two or three calls in a row: look something up and then act on what was found, set something up before using it, or do the same thing for several items. The rest need one call.
@@ -254,6 +255,8 @@ TEXT_SYSTEM = (
 
 
 PAGING_KEYS = {"maxresults", "max_results", "startat", "start_at", "limit", "offset", "page", "pagesize", "page_size", "per_page", "perpage", "size", "count", "top", "skip"}
+PLACEHOLDER = re.compile(r"<[^\s<>](?:[^<>]{0,38}[^\s<>])?>|\[[^\s\[\]](?:[^\[\]]{0,38}[^\s\[\]])?\]|\{[^\s{}](?:[^{}]{0,38}[^\s{}])?\}|\bask me\b|\btbd\b|\?\?\?|\bplaceholder\b", re.I)
+CONSTANT = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*")      # PROJECT_LEAD, ENABLED: a value of the product's own vocabulary, which no user says word for word
 DATE_TIME = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}).*)?")
 
 
@@ -272,7 +275,7 @@ def must_state(turn):
         elif isinstance(node, list):
             for v in node:
                 walk(v, key)
-        elif isinstance(node, str) and 2 < len(node) <= 80:
+        elif isinstance(node, str) and 2 < len(node) <= 80 and not (CONSTANT.fullmatch(node) and not ID_NAME.search(key)):
             when = DATE_TIME.fullmatch(node)
             values.extend([g for g in when.groups() if g] if when else [node])
         elif isinstance(node, (int, float)) and not isinstance(node, bool) and abs(node) > 1 and key.lower() not in PAGING_KEYS:
@@ -313,6 +316,22 @@ SURE_RULE = ("- In the turn with a call marked \"expect_error\" the user is sure
              "wrong, never ask the assistant to check, search or look anything up in that turn; the assistant has to notice the failure and recover on its own.")
 
 
+MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
+
+
+def date_said(value, said):
+    """A date given as YYYY-MM-DD counts as said when the text names that day in any usual way ("2026-12-15", "Dec 15", "15th of December", "12/15"):
+    the assistant writes the form the tool wants."""
+    found = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", str(value))
+    if not found:
+        return False
+    year, month, day = found[1], int(found[2]), int(found[3])
+    name = MONTHS[month - 1]
+    ordinal = rf"0?{day}(?:st|nd|rd|th)?"
+    patterns = (rf"\b{name[:3]}[a-z]*\.?\s+{ordinal}\b", rf"\b{ordinal}\s+(?:of\s+)?{name[:3]}[a-z]*\b", rf"\b0?{month}/0?{day}\b", rf"\b0?{day}/0?{month}\b")
+    return any(re.search(pattern, said) for pattern in patterns)
+
+
 def write_texts(chat, bp, options, tries=3, disclosure="gradual"):
     """The blueprint with the user's messages written. Returns (blueprint, None), or (None, why the last try was refused)."""
     extra = ""
@@ -330,7 +349,7 @@ def write_texts(chat, bp, options, tries=3, disclosure="gradual"):
         said, missing = "", []
         for number, (turn, text) in enumerate(zip(bp["turns"], messages), 1):
             said += " " + text.lower()
-            missing += [f"turn {number}: {v}" for v in must_state(turn) if v.lower() not in said]
+            missing += [f"turn {number}: {v}" for v in must_state(turn) if v.lower() not in said and not date_said(v, said)]
         if missing:
             extra = f"Your last messages left out these values the user must say (a value must be in that turn's message or an earlier one): {missing[:6]}. Include them exactly."
             continue
@@ -343,6 +362,34 @@ def write_texts(chat, bp, options, tries=3, disclosure="gradual"):
             turn["user_text"] = text.strip()
         return out, None
     return None, extra.strip()[:300]
+
+
+FILLER = re.compile(r"[a-z]\d?")        # "a", "b", "d", "d2": what a recorded flow puts into a text field it had to fill
+
+
+def filler_problem(bp):
+    """A text field (name, description, title, comment...) holding a filler the user would never say. Returns the message for the teacher, or None."""
+    def walk(node, key=""):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                found = walk(v, k)
+                if found:
+                    return found
+        elif isinstance(node, list):
+            for v in node:
+                found = walk(v, key)
+                if found:
+                    return found
+        elif isinstance(node, str) and key.lower() in CONTENT_KEYS and FILLER.fullmatch(node):
+            return f'The value of "{key}" is the filler {node!r}. Write a realistic short phrase for it, the way a person would say it.'
+        return None
+
+    for turn in bp["turns"]:
+        for call in turn["expected_calls"]:
+            found = walk(call["args"])
+            if found:
+                return found
+    return None
 
 
 def recovers(bp):
@@ -388,6 +435,39 @@ def tool_schema_hint(error, menu):
 def large_tools(probe, fixture, minimum):
     sizes = probe.get("result_bytes_by_fixture", {}).get(fixture, {})
     return [n for n, size in sizes.items() if size >= minimum]
+
+
+def drop_unstated(bp, menu):
+    """Optional arguments the user never said are not part of the task: a free-text string that appears in no message up to its turn, and a paging number,
+    are taken out of the expected calls (the model then asks for nothing it was not told, as an AST check expects). Returns the number dropped."""
+    required = {(m["env_id"], m["tool"]): set(m["parameters"].get("required", [])) for m in menu}
+    props = {(m["env_id"], m["tool"]): m["parameters"].get("properties", {}) for m in menu}
+    env_of = {e["env_id"] for e in bp["envs"]}
+    said, dropped = "", 0
+    for turn in bp["turns"]:
+        said += " " + norm_low(turn["user_text"])
+        for call in turn["expected_calls"]:
+            key = next(((e, call["tool"]) for e in env_of if (e, call["tool"]) in required), None)
+            if key is None:
+                continue
+            for name, value in list(call["args"].items()):
+                if name in required[key]:
+                    continue
+                free_text = isinstance(value, str) and "enum" not in props[key].get(name, {}) and not re.search(rf"(?<![a-z0-9]){re.escape(norm_low(value))}(?![a-z0-9])", said)
+                paging = isinstance(value, (int, float)) and not isinstance(value, bool) and name.lower() in PAGING_KEYS
+                if free_text or paging:
+                    del call["args"][name]
+                    dropped += 1
+    return dropped
+
+
+def large_rules(axes, probes, envs, config):
+    """Plan rule of a large-results episode: start from a tool whose answer is big on this world and do not cut the answer short."""
+    if not axes.get("large_results"):
+        return []
+    names = sorted({n for e in envs for n in large_tools(probes[e["env_id"]], e["fixture"], config["generation"]["large_result_bytes"])})[:12]
+    return [f"- The first turn needs one of these tools, whose answers are very large on this product: {names}. Ask for the whole list or search "
+            "(no small maxResults, limit or filter that would cut the answer short); later turns can then refer to what it returned."] if names else []
 
 
 def construct_mt(chat, root, config, probes, conglomerates, siblings, rng, seed, fixture="normal", plan_options=None, text_options=None,
@@ -447,7 +527,7 @@ def construct_mt(chat, root, config, probes, conglomerates, siblings, rng, seed,
                              for env_id, _, path in parts)
     target = sum(targets)
     messages = plan_prompt(menu, path_specs, examples, entities, cases, rules, who, target, two_products=len(parts) > 1, docs_text=docs_text,
-                           spines=spines, graph_info=graph_info, extra_rules=[FAILURE_RULE] if axes.get("failure") else [])
+                           spines=spines, graph_info=graph_info, extra_rules=[*([FAILURE_RULE] if axes.get("failure") else []), *large_rules(axes, probes, envs, config)])
     provenance = {"seed": seed, "plan_prompt": prompt_hash(messages[0], messages[1]["content"][:200]), "repair_rounds": 0, "axes": axes, "graph_info": graph_info}
     family = "mt_state"
     last_error, last_reply = "no plan", ""
@@ -461,7 +541,12 @@ def construct_mt(chat, root, config, probes, conglomerates, siblings, rng, seed,
             bp = plan_to_blueprint(plan, family, envs, who, policy_name, menu_entries, method_version, provenance)
             bp, error = reference_run(root, bp, mode="touched" if any(probes[e["env_id"]]["drift"]["drifting"] for e in envs) else "full",
                                       volatile={e["env_id"]: set(probes[e["env_id"]]["drift"].get("volatile_kinds", [])) for e in envs})
-            error = error or depth_problem(bp, target)
+            error = error or depth_problem(bp, target) or filler_problem(bp)
+            if not error and axes.get("large_results"):
+                total = sum(c["result_chars"] for t in bp["turns"] for c in t["expected_calls"])
+                if total < config["generation"]["long_context_min_chars"]:
+                    error = (f"The answers of the whole plan hold only {total} characters; a large-results task needs at least {config['generation']['long_context_min_chars']}. "
+                             "Make the first call return the full, unfiltered list.")
             failing = any(c.get("expect_error") for t in bp["turns"] for c in t["expected_calls"])
             if not error and bool(axes.get("failure")) != failing:
                 error = ('The plan has no call marked "expect_error": true, but one turn must start with a call that uses a wrong value.' if axes.get("failure")
@@ -488,6 +573,12 @@ def construct_mt(chat, root, config, probes, conglomerates, siblings, rng, seed,
     written, why = write_texts(chat, bp, text_options, disclosure=axes.get("disclosure", "gradual"))
     if written is None:
         return None, f"text_failed: {why}"
+    unpruned = copy.deepcopy(written)
+    if drop_unstated(written, menu):
+        written, error = reference_run(root, written, mode="touched" if any(probes[e["env_id"]]["drift"]["drifting"] for e in envs) else "full",
+                                       volatile={e["env_id"]: set(probes[e["env_id"]]["drift"].get("volatile_kinds", [])) for e in envs})
+        if error:                       # an argument that looked optional was needed (one of two, an either-or): keep the calls as planned
+            written = unpruned
     ids = ungrounded_ids(written)
     if ids:
         return None, f"ungrounded_ids: {ids[:3]}"
@@ -506,6 +597,15 @@ def norm_low(text):
     return re.sub(r"\s+", " ", str(text).lower().replace(",", "")).strip()
 
 
+ID_NAME = re.compile(r"(id|ids|key|keys|uuid|code|idorkey)$", re.I)
+
+
+def lookup_value(name, value):
+    """A value the assistant can find by looking around (an id, a key, a code): withholding it does not make the assistant ask, it makes it look.
+    Only what just the user knows (a name, a title, an amount, a date, a text) is withheld."""
+    return bool(ID_NAME.search(str(name)) or (ID_LIKE.match(str(value)) and re.search(r"\d", str(value)) and " " not in str(value)))
+
+
 def withheld_candidates(bp):
     """(turn index, call index, argument name, value) for a literal value the user said in that turn's message and that nothing
     earlier in the conversation contains: a value the assistant could infer from earlier turns, answers or arguments is not withheld."""
@@ -516,7 +616,7 @@ def withheld_candidates(bp):
             said = norm_low(turn["user_text"])
             for c, call in enumerate(turn["expected_calls"]):
                 for name, value in call["args"].items():
-                    if isinstance(value, (str, int, float)) and not isinstance(value, bool) and len(str(value)) >= 3 \
+                    if isinstance(value, (str, int, float)) and not isinstance(value, bool) and len(str(value)) >= 3 and not lookup_value(name, value) \
                             and norm_low(value) in said and norm_low(value) not in earlier:
                         found.append((t, c, name, value))
         earlier += " " + norm_low(turn["user_text"]) + " " + " ".join(norm_low(json.dumps(c.get("resolved_args", c["args"]), default=str, ensure_ascii=False)) + " " + " ".join(map(norm_low, c.get("facts", [])))
@@ -536,7 +636,7 @@ def miss_param_variant(chat, bp, rng, options=None, tries=3):
         body = f"""Original user message: {json.dumps(turn['user_text'])}
 It contains the value {json.dumps(str(value))} (the {name} of the request).
 Write two messages:
-1. "without": the same request, in the same voice, but WITHOUT that value and without any hint of it (no synonym, no description of it, no example). Do not swap it for another identifier of the same thing (a name, a key, a nickname, "the usual one"): leave out whatever identifies it, so that nothing in the message tells which one is meant and the assistant has to ask.
+1. "without": the same request, in the same voice, but WITHOUT that value and without any hint of it (no synonym, no description of it, no example). Do not write a placeholder such as <ask me>, [value] or TBD: just leave the part out of the sentence. Do not swap it for another identifier of the same thing (a name, a key, a nickname, "the usual one"): leave out whatever identifies it, so that nothing in the message tells which one is meant and the assistant has to ask.
 2. "followup": the user's short reply that gives the value when asked (it must contain {json.dumps(str(value))} spelled exactly).
 {extra}
 Reply as JSON: {{"without": "...", "followup": "..."}}"""
@@ -549,6 +649,9 @@ Reply as JSON: {{"without": "...", "followup": "..."}}"""
             continue
         if norm_low(value) in norm_low(without) or norm_low(value) not in norm_low(followup) or not without or not followup:
             extra = "The first message must not contain the value and the second must contain it exactly."
+            continue
+        if PLACEHOLDER.search(without) or PLACEHOLDER.search(followup):
+            extra = "Never write a placeholder such as <ask me>, [value], {value}, TBD or ???: leave the missing part out of the sentence."
             continue
         out = copy.deepcopy(bp)
         moved = out["turns"][t]["expected_calls"]

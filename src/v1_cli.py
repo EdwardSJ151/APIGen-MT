@@ -294,9 +294,12 @@ def run_mt_state(chat, root, config, probes, args, envs, index, rng, out):
             return
         chosen.append(rng.choices(pool, weights=[c["weight"] for c in pool])[0])
     axes_rng = random.Random(seed_of(args.seed, "axes", "+".join(envs), index))      # the same draws in every arm
-    axes = axes_module.draw(axes_rng, config, axes_module.capabilities(chosen, probes), force=args.force)
+    axes = axes_module.draw(axes_rng, config, axes_module.capabilities(chosen, probes), force=args.force, only_perturbed=args.perturbed_only)
     for name in axes["blocked"]:
         out.count(f"axis_blocked/{name}")
+    if args.perturbed_only and not axes_module.perturbed(axes):
+        out.count("no_perturbation_possible")
+        return
     if axes["large_results"]:
         worlds = "skewed"
     else:
@@ -355,6 +358,7 @@ def main(argv=None):
     gen.add_argument("--seed", type=int, default=0)
     gen.add_argument("--out", required=True)
     gen.add_argument("--arm", choices=["A", "B", "C"], default="A", help="mt_state only: A graph, B only tools callable on the seeded world, C all tools without the graph")
+    gen.add_argument("--perturbed-only", action="store_true", help="mt_state only: every episode gets exactly one of the benchmark-grounded perturbations (missing value, missing tool, large results)")
     gen.add_argument("--force", help="mt_state only, JSON of axis values to force (a smoke test of every code path), e.g. '{\"failure\": true}'")
     gen.add_argument("--worlds", choices=["mix", "normal"], default="mix", help="mix: each multi-turn blueprint picks one of the env's worlds; normal: always the default world")
     gen.add_argument("--config")
@@ -394,7 +398,7 @@ def main(argv=None):
 
     with ThreadPoolExecutor(max_workers=options.workers) as pool:
         list(pool.map(guarded, items))
-    summary = {"seconds": round(time.time() - started, 1), "teacher": chat.model, "calls": chat.calls, "completion_tokens": chat.completion_tokens,
+    summary = {"seconds": round(time.time() - started, 1), "teacher": chat.model, "calls": chat.calls, "prompt_tokens": chat.prompt_tokens, "completion_tokens": chat.completion_tokens,
                "stats": dict(sorted(out.stats.items())), "method_version": config["method_version"]}
     label = "-".join(filter(None, [options.family, options.kind, "+".join("+".join(g) for g in groups)]))[:80]
     (Path(options.out) / f"summary-{label}.json").write_text(json.dumps(summary, indent=1))
