@@ -20,7 +20,8 @@ else:
 SYSTEM_PROMPT = (
     "You are a helpful assistant with access to tools. Use them when they are needed to do what the user asks. "
     "Before you call a tool, check that every required value was given by the user or found in an earlier result; if one is missing and no tool can find it, "
-    "ask the user for it and call nothing yet. If no available tool can do what was asked, say so; do not call other tools to approximate it and do not guess. "
+    "ask the user for it and call nothing yet; never fill it in with a guess or an example. If no available tool can do what was asked, say so right away and call nothing: "
+    "do not look anything up first and do not call other tools to approximate it. "
     "Only state what you actually did or found in the tool results."
 )
 # How the assistant words its replies is not fixed: one style per blueprint, so the data does not collapse to one voice.

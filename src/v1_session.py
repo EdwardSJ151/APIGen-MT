@@ -207,13 +207,11 @@ def compare_rows(model_rows, reference_rows, mode, model_calls, reference_write_
 
 
 def facts_missing(model_calls, expected_calls):
-    """Reference calls whose facts the model never retrieved: none of a call's facts appears in any result of the same tool.
-    A model may read the same thing with other arguments, so one fact found is enough."""
+    """Reference calls whose facts the model never retrieved: none of a call's facts appears in any result of the model's calls of the turn. The model may
+    read the same thing with other arguments or with another tool that does the same job, so one fact found anywhere is enough."""
+    blob = " ".join(json.dumps(c["result"], default=str, ensure_ascii=False) for c in model_calls if c["result"].get("ok"))
     missing = []
     for call in expected_calls:
-        if not call.get("facts"):
-            continue
-        blob = " ".join(json.dumps(c["result"], default=str, ensure_ascii=False) for c in model_calls if c["tool"] == call["tool"] and c["result"].get("ok"))
-        if not any(fact in blob for fact in call["facts"]):
+        if call.get("facts") and not any(fact in blob for fact in call["facts"]):
             missing.append(f"{call['tool']}:{call['facts'][0]}")
     return missing[:12]

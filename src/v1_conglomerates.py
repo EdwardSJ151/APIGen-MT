@@ -18,10 +18,10 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 if __package__:
-    from .v1_envs import load_config, load_domain, multistep_root
+    from .v1_envs import is_read_only, load_config, load_domain, multistep_root
     from .v1_probe import singular, stems
 else:
-    from v1_envs import load_config, load_domain, multistep_root
+    from v1_envs import is_read_only, load_config, load_domain, multistep_root
     from v1_probe import singular, stems
 
 VERSION_SEGMENT = re.compile(r"v\d+\w*|api|rest|ocs|v2\.php|index\.php|remote\.php|cloud|apps|admin|store|\d+", re.I)
@@ -447,7 +447,7 @@ class Builder:
             words_in = {w for n in members for w in re.findall(r"[a-z]{4,}", (n + " " + (self.tools[n].get("path") or "")).lower())}
             matched = [r for r in rules if len(words_in & set(re.findall(r"[a-z]{4,}", r.lower()))) >= 2]
             families = ["single_turn", "abstention"]
-            if writes or chain >= 2:
+            if writes or chain >= 2 or is_read_only(self.tools):
                 families.append("mt_state")
             if miss_param:
                 families.append("miss_param")

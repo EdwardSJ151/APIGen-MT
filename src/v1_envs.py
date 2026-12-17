@@ -19,6 +19,11 @@ CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "v1.json"
 REST_CALL = re.compile(r"rest_call\('[^']+', '([A-Z]+) ([^']+)'")
 
 
+def is_read_only(tools):
+    """A product with no write tool: its multi-turn episodes are lookups that feed each other, checked by the facts they must retrieve."""
+    return not any(t["class"] == "write" for t in tools.values())
+
+
 def load_config(path=None):
     return json.loads(Path(path or CONFIG_PATH).read_text())
 

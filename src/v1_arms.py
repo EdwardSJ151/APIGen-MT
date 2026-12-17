@@ -15,6 +15,11 @@ import json
 import random
 from pathlib import Path
 
+if __package__:
+    from .v1_envs import is_read_only
+else:
+    from v1_envs import is_read_only
+
 
 def callable_tools(graph):
     """Tools of one env that one call can reach on the seeded world."""
@@ -44,8 +49,9 @@ def load_callable(runs, env_id, root):
 def restrict(conglomerates, allowed, probe, minimum):
     """The clusters of arm B: each keeps only callable tools, then is topped up to its old size from the callable tools of its env's other
     clusters (a fixed shuffle per cluster), so the menu sizes match the other arms. A cluster left with no write tool loses the multi-turn
-    family; one under `minimum` tools is dropped."""
+    family (unless the whole product is read-only); one under `minimum` tools is dropped."""
     pool = sorted(allowed & {t for c in conglomerates for t in c["tools"]})
+    read_only = is_read_only(probe["tools"])
     out = []
     for cluster in conglomerates:
         kept = [t for t in cluster["tools"] if t in allowed]
@@ -55,7 +61,7 @@ def restrict(conglomerates, allowed, probe, minimum):
         if len(tools) < minimum:
             continue
         classes = [probe["tools"][t]["class"] for t in tools]
-        families = [f for f in cluster["families"] if f != "mt_state" or "write" in classes]
+        families = [f for f in cluster["families"] if f != "mt_state" or "write" in classes or read_only]
         out.append({**cluster, "tools": tools, "n_tools": len(tools), "n_reads": classes.count("read"), "n_writes": classes.count("write"),
                     "always_on": [t for t in cluster["always_on"] if t in allowed],
                     "miss_param_tools": [t for t in cluster["miss_param_tools"] if t in allowed], "families": families})

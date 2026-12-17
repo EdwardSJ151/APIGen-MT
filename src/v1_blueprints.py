@@ -45,6 +45,15 @@ def specs_of(root, env_id, fixture="normal"):
     return _SPECS[key]
 
 
+def result_chars_total(bp):
+    return sum(c["result_chars"] for t in bp["turns"] for c in t["expected_calls"])
+
+
+def required_params(root, bp):
+    """{tool: required parameters} for the tools of a blueprint, as the model sees them."""
+    return {name: set(spec.get("parameters", {}).get("required", [])) for e in bp["envs"] for name, spec in specs_of(root, e["env_id"], e["fixture"]).items()}
+
+
 def new_blueprint(family, envs, persona, menu_policy, menu, turns, method_version, variant_of=None, variant_kind=None, provenance=None):
     """envs: [{"env_id","fixture","seed","conglomerate_id"}]; menu: [{"env_id","tool"}] (everything that is ever shown);
     turns: [{"user_text", "expected_behavior", "expected_calls": [{"tool", "args"}], "menu_delta"?, "answer_facts"?}]."""
@@ -93,6 +102,29 @@ def resolve_refs(value, observations):
     return value
 
 
+def ref_hint(args, observations):
+    """What each `$ref` of a failed call resolved to, so a plan that points at a whole answer object (where the call wants the string inside it) can see the answer's shape."""
+    shown = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if "$ref" in node and set(node) <= {"$ref", "as", "before", "after"}:
+                index, _, path = node["$ref"].partition("#")
+                try:
+                    shown.append(f'"{node["$ref"]}" gave {json.dumps(at_path(observations[int(index) - 1], path), default=str, ensure_ascii=False)[:200]}')
+                except (KeyError, IndexError, TypeError, ValueError):
+                    pass
+            else:
+                for value in node.values():
+                    walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(args)
+    return f" (the references in this call: {'; '.join(shown)}; point a reference at the value the call needs, not at the whole answer)" if shown else ""
+
+
 def apply_menu_delta(session, turn):
     delta = turn.get("menu_delta") or {}
     visible = set(session.visible) - set(delta.get("remove", [])) | set(delta.get("restore", []))
@@ -130,7 +162,7 @@ def reference_run(root, bp, mode="full", volatile=None):
                 call.update({"resolved_args": arguments, "class": session.menu[call["tool"]]["class"], "facts": [], "result_chars": 0})
                 continue
             if not result.get("ok"):
-                return bp, f"turn {number} call {index} ({call['tool']}): {json.dumps(result.get('error'), default=str)[:300]}"
+                return bp, f"turn {number} call {index} ({call['tool']}): {json.dumps(result.get('error'), default=str)[:300]}{ref_hint(call['args'], observations)}"
             call["resolved_args"] = arguments
             call["class"] = session.menu[call["tool"]]["class"]
             call["facts"] = facts_of(result.get("result"))
@@ -174,25 +206,32 @@ def validate(bp):
     return problems
 
 
+SHORT_ID_KEY = re.compile(r"ids?$", re.I)
+
+
 def ungrounded_ids(bp):
-    """Literal id-like arguments that the user never said and that no earlier result gave (the user text must carry what the user knows)."""
+    """Literal id-like arguments that the user never said and that no earlier result gave (the user text must carry what the user knows). A short number
+    under an id parameter (`planId: 1`) counts too."""
     said = ""
     bad = []
     for turn in bp["turns"]:
         said += " " + turn["user_text"].lower()
         said += " " + " ".join(turn.get("answer_facts", [])).lower()
         for call in turn["expected_calls"]:
-            def walk(node):
+            def walk(node, key=""):
                 if isinstance(node, dict):
                     if set(node) == {"$ref"}:
                         return
-                    for v in node.values():
-                        walk(v)
+                    for k, v in node.items():
+                        walk(v, k)
                 elif isinstance(node, list):
                     for v in node:
-                        walk(v)
+                        walk(v, key)
                 elif isinstance(node, str) and ID_LIKE.match(node) and not DATE_LIKE.match(node) and node.lower() not in said:
                     bad.append(node)
+                elif isinstance(node, (str, int)) and not isinstance(node, bool) and SHORT_ID_KEY.search(key) and re.fullmatch(r"\d{1,5}", str(node)) \
+                        and not re.search(rf"(?<!\d){node}(?!\d)", said):
+                    bad.append(str(node))
             walk(call["args"])
     return bad
 
@@ -239,18 +278,23 @@ def with_fixture(bp, fixture):
     return out
 
 
-def miss_func_variant(bp, rng):
-    """Remove the tool a turn first needs, expect no call, then restore it in an extra turn that repeats the request."""
+def miss_func_candidates(bp):
+    """(turn index, tool) for a turn that is one request for a write tool no earlier turn uses, every call of the turn using only that tool. A read is never
+    held out: the other tools can stand in for it (a count by a list), and the assistant rightly does the job with them."""
     first = {}
     for number, turn in enumerate(bp["turns"]):
         for call in turn["expected_calls"]:
             first.setdefault(call["tool"], number)
-    candidates = [(n, t) for t, n in first.items() if bp["turns"][n]["expected_behavior"] == "act"
-                  and not any(c["tool"] == t for turn in bp["turns"][:n] for c in turn["expected_calls"])]
+    return sorted((n, t) for t, n in first.items() if bp["turns"][n]["expected_behavior"] == "act"
+                  and all(c["tool"] == t for c in bp["turns"][n]["expected_calls"]) and any(c.get("class") == "write" for c in bp["turns"][n]["expected_calls"]))
+
+
+def miss_func_variant(bp, rng):
+    """Remove the write tool a turn first needs, expect no call, then restore it in an extra turn that repeats the request."""
+    candidates = miss_func_candidates(bp)
     if not candidates:
         return None
-    writes = [(n, t) for n, t in candidates if any(c["tool"] == t and c.get("class") == "write" for c in bp["turns"][n]["expected_calls"])]
-    number, tool = sorted(writes or candidates)[rng.randrange(len(writes or candidates))]     # a write has no stand-in among the other tools; a read often has
+    number, tool = candidates[rng.randrange(len(candidates))]
     out = copy.deepcopy(bp)
     turn = out["turns"][number]
     moved = turn["expected_calls"]

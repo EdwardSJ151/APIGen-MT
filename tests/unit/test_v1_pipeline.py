@@ -15,6 +15,7 @@ sys.path.insert(0, str(SRC))
 
 import v1_acceptance as acc  # noqa: E402
 import v1_blueprints as bpm  # noqa: E402
+from v1_session import facts_missing  # noqa: E402
 import v1_conglomerates as cong  # noqa: E402
 import v1_probe as pr  # noqa: E402
 import v1_session as ses  # noqa: E402
@@ -119,7 +120,7 @@ def test_small_env_is_one_conglomerate():
 def toy_blueprint():
     turns = [
         {"user_text": "first", "expected_behavior": "act", "expected_calls": [{"tool": "a", "args": {}}]},
-        {"user_text": "second", "expected_behavior": "act", "expected_calls": [{"tool": "b", "args": {"x": {"$ref": "1#/result/id"}}}]},
+        {"user_text": "second", "expected_behavior": "act", "expected_calls": [{"tool": "b", "class": "write", "args": {"x": {"$ref": "1#/result/id"}}}]},
     ]
     return bpm.new_blueprint("mt_state", [{"env_id": "e", "conglomerate_id": "e:c"}], {"role": "r"}, "base", [{"env_id": "e", "tool": "a"}, {"env_id": "e", "tool": "b"}], turns, "v1.0")
 
@@ -130,7 +131,7 @@ def test_miss_func_variant_removes_then_restores_the_tool():
     assert out["variant_kind"] == "miss_func" and len(out["turns"]) == 3
     assert "refuse_missing_tool" in kinds
     index = kinds.index("refuse_missing_tool")
-    removed = out["turns"][index]["menu_delta"]["remove"]
+    removed = out["turns"][0]["menu_delta"]["remove"]                # held out from the start, whichever turn first needs it
     assert out["turns"][index + 1]["menu_delta"]["restore"] == removed
     assert out["turns"][index]["expected_calls"] == [] and out["turns"][index + 1]["expected_calls"]
 
@@ -853,6 +854,12 @@ def test_arm_b_keeps_only_callable_tools_and_the_old_menu_size():
     assert arms.restrict(clusters, {"r1"}, probe, minimum=2) == []
 
 
+def test_arm_b_keeps_the_multi_turn_family_of_a_read_only_product():
+    probe = {"tools": {n: {"class": "read"} for n in ("r1", "r2", "r3")}}
+    cluster = {"id": "e:one:aa", "tools": ["r1", "r2", "r3"], "n_tools": 3, "always_on": [], "miss_param_tools": ["r1"], "families": ["mt_state", "single_turn"]}
+    assert "mt_state" in arms.restrict([cluster], {"r1", "r2", "r3"}, probe, minimum=2)[0]["families"]
+
+
 def test_callable_means_a_skeleton_with_one_step_on_the_seeded_world():
     graph = {"tools": {"a": {"depth": 3, "depth_world": 1}, "b": {"depth": 2, "depth_world": 2}, "c": {"depth": 1, "depth_world": None}, "d": {"depth": 4, "depth_world": 4}}}
     assert arms.callable_tools(graph) == {"a", "c"}
@@ -1004,15 +1011,19 @@ def test_optional_free_text_the_user_never_said_is_not_expected():
     menu = [{"env_id": "e", "tool": "make", "parameters": {"required": ["name"], "properties": {"name": {}, "description": {}, "mode": {"enum": ["a", "b"]}, "maxResults": {}, "flag": {}}}}]
     bp = {"envs": [{"env_id": "e"}], "turns": [{"user_text": "Create Harbour plan in mode a, please", "expected_calls": [
         {"tool": "make", "args": {"name": "Harbour plan", "description": "d", "mode": "b", "maxResults": 50, "flag": True}}]}]}
-    assert construct.drop_unstated(bp, menu) == 2
-    assert bp["turns"][0]["expected_calls"][0]["args"] == {"name": "Harbour plan", "mode": "b", "flag": True}
+    assert construct.drop_unstated(bp, menu) == 3
+    assert bp["turns"][0]["expected_calls"][0]["args"] == {"name": "Harbour plan", "flag": True}       # mode "b" is optional and the user said mode a: not expected
+    stated = {"envs": [{"env_id": "e"}], "turns": [{"user_text": "Create Harbour plan, assigned to the project lead", "expected_calls": [{"tool": "make", "args": {"name": "Harbour plan", "mode": "PROJECT_LEAD"}}]}]}
+    menu_enum = [{"env_id": "e", "tool": "make", "parameters": {"required": ["name"], "properties": {"name": {}, "mode": {"enum": ["PROJECT_LEAD", "UNASSIGNED"]}}}}]
+    assert construct.drop_unstated(stated, menu_enum) == 0 and stated["turns"][0]["expected_calls"][0]["args"]["mode"] == "PROJECT_LEAD"
     kept = {"envs": [{"env_id": "e"}], "turns": [{"user_text": "Create Harbour plan with description d", "expected_calls": [{"tool": "make", "args": {"name": "Harbour plan", "description": "d"}}]}]}
     assert construct.drop_unstated(kept, menu) == 0
 
 
 def test_a_tool_is_held_out_from_the_first_turn_and_a_write_is_preferred():
     turns = [{"user_text": "read", "expected_behavior": "act", "expected_calls": [{"tool": "look", "args": {}, "class": "read"}]},
-             {"user_text": "change", "expected_behavior": "act", "expected_calls": [{"tool": "look2", "args": {}, "class": "read"}, {"tool": "edit", "args": {}, "class": "write"}]}]
+             {"user_text": "look again", "expected_behavior": "act", "expected_calls": [{"tool": "look2", "args": {}, "class": "read"}]},
+             {"user_text": "change", "expected_behavior": "act", "expected_calls": [{"tool": "edit", "args": {}, "class": "write"}]}]
     bp = bpm.new_blueprint("mt_state", [{"env_id": "e"}], {}, "base", [], turns, "v1")
     for seed in range(8):
         out = bpm.miss_func_variant(bp, random.Random(seed))
@@ -1020,7 +1031,19 @@ def test_a_tool_is_held_out_from_the_first_turn_and_a_write_is_preferred():
         refused = next(t for t in out["turns"] if t["expected_behavior"] == "refuse_missing_tool")
         restored = next(t for t in out["turns"] if t.get("menu_delta", {}).get("restore"))
         assert restored["menu_delta"]["restore"] == out["turns"][0]["menu_delta"]["remove"] and out["turns"].index(restored) == out["turns"].index(refused) + 1
-    assert {bpm.miss_func_variant(bp, random.Random(s))["turns"][0]["menu_delta"]["remove"][0] for s in range(12)} == {"look", "edit"} - {"look"} | set()
+    assert {bpm.miss_func_variant(bp, random.Random(s))["turns"][0]["menu_delta"]["remove"][0] for s in range(12)} == {"edit"}
+
+
+def test_a_tool_is_not_held_out_on_a_turn_that_also_asks_for_something_else():
+    mixed = [{"user_text": "change and look", "expected_behavior": "act", "expected_calls": [{"tool": "look", "args": {}, "class": "read"}, {"tool": "edit", "args": {}, "class": "write"}]}]
+    assert bpm.miss_func_variant(bpm.new_blueprint("mt_state", [{"env_id": "e"}], {}, "base", [], mixed, "v1"), random.Random(0)) is None
+
+
+def test_an_optional_value_is_never_withheld():
+    bp = {"turns": [{"expected_behavior": "act", "user_text": "Create Harbour plan with the note weekly sync",
+                     "expected_calls": [{"tool": "make", "args": {"name": "Harbour plan", "description": "weekly sync"}}]}]}
+    assert sorted(name for _, _, name, _ in construct.withheld_candidates(bp, {"make": {"name"}})) == ["name"]
+    assert construct.withheld_candidates(bp, {"make": set()}) == []
 
 
 def test_only_perturbed_draws_exactly_one_benchmark_grounded_axis():
@@ -1072,3 +1095,76 @@ def test_a_filler_in_a_text_field_is_sent_back_but_a_real_short_value_is_not():
         assert construct.filler_problem(plan(bad)), bad
     for good in ({"name": "L1"}, {"description": "Weekly sync notes"}, {"limit": 5}, {"mode": "a"}, {"key": "x"}):
         assert construct.filler_problem(plan(good)) is None, good
+
+
+def test_a_turn_with_several_calls_is_never_withheld_from():
+    one = {"turns": [{"expected_behavior": "act", "user_text": "Create the plan Harbour budget", "expected_calls": [{"tool": "make", "args": {"name": "Harbour budget"}}]}]}
+    two = {"turns": [{"expected_behavior": "act", "user_text": "List the plans, then create the plan Harbour budget",
+                      "expected_calls": [{"tool": "list", "args": {}}, {"tool": "make", "args": {"name": "Harbour budget"}}]}]}
+    required = {"make": {"name"}, "list": set()}
+    assert [name for _, _, name, _ in construct.withheld_candidates(one, required)] == ["name"]
+    assert construct.withheld_candidates(two, required) == []
+
+
+def test_the_plan_stage_check_finds_a_qualifying_turn_before_any_message_is_written():
+    plan = {"turns": [{"expected_behavior": "act", "user_text": "[intent]", "expected_calls": [{"tool": "make", "args": {"name": "Harbour budget"}}]}]}
+    assert construct.withheld_problem(plan, {"make": {"name"}}) is None
+    assert "No turn in the plan qualifies" in construct.withheld_problem(plan, {"make": set()})
+    ids_only = {"turns": [{"expected_behavior": "act", "user_text": "[intent]", "expected_calls": [{"tool": "get", "args": {"issueIdOrKey": "OPS-12"}}]}]}
+    assert construct.withheld_problem(ids_only, {"get": {"issueIdOrKey"}}) is not None
+
+
+def test_a_failed_call_shows_what_its_references_resolved_to():
+    answers = [{"ok": True, "result": {"operation": "derive", "expression": "x^2", "result": "2 x"}}]
+    hint = bpm.ref_hint({"expression": {"$ref": "1#/result"}, "other": 3}, answers)
+    assert '"1#/result" gave {"operation": "derive", "expression": "x^2", "result": "2 x"}' in hint and "not at the whole answer" in hint
+    assert bpm.ref_hint({"expression": "x^2"}, answers) == ""
+    assert bpm.ref_hint({"expression": {"$ref": "9#/result"}}, answers) == ""
+
+
+def test_only_a_write_tool_is_held_out():
+    reads_only = [{"user_text": "count", "expected_behavior": "act", "expected_calls": [{"tool": "count", "class": "read", "args": {}}]}]
+    assert bpm.miss_func_candidates(bpm.new_blueprint("mt_state", [{"env_id": "e"}], {}, "base", [], reads_only, "v1")) == []
+    assert bpm.miss_func_variant(bpm.new_blueprint("mt_state", [{"env_id": "e"}], {}, "base", [], reads_only, "v1"), random.Random(0)) is None
+    assert "write tool" in construct.missing_tool_problem({"turns": reads_only})
+    assert construct.missing_tool_problem({"turns": [{"expected_behavior": "act", "expected_calls": [{"tool": "make", "class": "write", "args": {}}]}]}) is None
+
+
+def test_a_missing_tool_needs_a_write_tool_in_the_cluster():
+    probes = {"e": {"result_bytes_by_fixture": {"skewed": 1}}}
+    assert axes_mod.capabilities([{"id": "e:one", "n_writes": 2}], probes)["tool_unavailable"]
+    assert not axes_mod.capabilities([{"id": "e:one", "n_writes": 0}], probes)["tool_unavailable"]
+
+
+def test_a_fact_found_by_another_tool_of_the_turn_counts():
+    calls = [{"tool": "add_server", "result": {"ok": True, "result": {"id": "srv-1"}}}]
+    expected = [{"tool": "create_server", "facts": ["srv-1"]}, {"tool": "list", "facts": ["other"]}]
+    assert facts_missing(calls, expected) == ["list:other"]
+
+
+def test_a_user_does_not_word_a_value_of_a_closed_list_and_a_line_break_is_a_space():
+    turn = {"expected_calls": [{"tool": "make", "args": {"status": "published", "note": "On leave.\nBob covers files"}}]}
+    assert construct.must_state(turn) == ["published", "On leave.\nBob covers files"]
+    assert construct.must_state(turn, frozenset({("make", "status")})) == ["On leave.\nBob covers files"]
+    bp = {"persona": {}, "turns": [{"intent": "", "expected_calls": [{**turn["expected_calls"][0], "resolved_args": {}, "facts": []}]}]}
+    chat = lambda messages, **options: {"content": json.dumps({"messages": ["Create it, note: On leave. Bob covers files"]})}
+    written, why = construct.write_texts(chat, bp, {}, vocab=frozenset({("make", "status")}))
+    assert written is not None, why
+
+
+def test_a_value_that_is_a_name_is_said_by_the_user_even_under_an_id_parameter():
+    assert not construct.lookup_value("sc-user-id", "Rui Almeida")
+    assert construct.lookup_value("userId", "u_123") and construct.lookup_value("planId", "7")
+
+
+def test_a_short_number_under_an_id_parameter_must_come_from_the_user():
+    bp = {"turns": [{"user_text": "Rename the support plan", "expected_calls": [{"tool": "update_plan", "args": {"planId": 1, "name": "x"}}]}]}
+    assert bpm.ungrounded_ids(bp) == ["1"]
+    bp["turns"][0]["user_text"] = "Rename plan 1 to something else"
+    assert bpm.ungrounded_ids(bp) == []
+
+
+def test_a_plan_with_huge_answers_is_sent_back():
+    big = {"turns": [{"expected_calls": [{"result_chars": 250000}, {"result_chars": 120000}]}]}
+    assert "ask for fewer items" in construct.size_problem(big, 300000)
+    assert construct.size_problem({"turns": [{"expected_calls": [{"result_chars": 1000}]}]}, 300000) is None

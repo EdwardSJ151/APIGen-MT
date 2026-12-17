@@ -12,6 +12,7 @@ from __future__ import annotations
 PLAN_AXES = ("failure", "large_results")
 TRANSFORM_AXES = ("withheld", "tool_unavailable", "no_call_turn", "strip_enums")
 BOOLEAN_AXES = (*PLAN_AXES, *TRANSFORM_AXES)
+PERTURBATIONS = ("withheld", "tool_unavailable", "large_results")          # the axes with a counterpart in the benchmarks' multi-turn categories
 
 
 def capabilities(conglomerates, probes):
@@ -20,6 +21,7 @@ def capabilities(conglomerates, probes):
     caps = {name: True for name in BOOLEAN_AXES}
     caps["large_results"] = all("skewed" in probes[c["id"].split(":")[0]]["result_bytes_by_fixture"] for c in conglomerates)
     caps["withheld"] = any(c.get("miss_param_tools") for c in conglomerates)
+    caps["tool_unavailable"] = all(c.get("n_writes", 0) > 0 for c in conglomerates)          # only a write tool is held out: a read has stand-ins
     return caps
 
 

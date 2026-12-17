@@ -440,6 +440,17 @@
  "generation": {
   "long_context_min_chars": 8000,
   "large_result_bytes": 3000,
+  "max_result_chars": 300000,
+  "shared": {"single_turn": {"per_env": 24}, "abstention": {"per_env": 12}, "memory": {"per_backend": 500}, "web_search": {"total": 1500}},
+  "quota": {
+   "scale": 5,
+   "min": 15,
+   "max": 60,
+   "shares": {"plain": 0.25, "withheld": 0.25, "tool_unavailable": 0.25, "large_results": 0.25},
+   "give_up_after": 20,
+   "give_up_yield": 0.05,
+   "attempt_cap_factor": 12
+  },
   "axes": {
    "chance": {
     "withheld": 0.15,

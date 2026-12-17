@@ -30,6 +30,7 @@ if __package__:
     from . import v1_construct as construct
     from . import v1_families as families
     from . import v1_memory as memory
+    from . import v1_quota as quota_module
     from . import v1_web as web
     from .v1_envs import load_config, multistep_root, worlds_of
     from .v1_llm import Chat, TeacherUnavailable
@@ -41,6 +42,7 @@ else:
     import v1_construct as construct
     import v1_families as families
     import v1_memory as memory
+    import v1_quota as quota_module
     import v1_web as web
     from v1_envs import load_config, multistep_root, worlds_of
     from v1_llm import Chat, TeacherUnavailable
@@ -80,14 +82,27 @@ class Output:
         self.folder.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
         self.seen = set()
+        self.goals = {}                              # cluster id -> goals of the accepted episodes built on it
         for line in (self.folder / "episodes.jsonl").read_text().splitlines() if (self.folder / "episodes.jsonl").exists() else []:
-            self.seen.add(json.loads(line)["text_key"])
+            record = json.loads(line)
+            self.seen.add(record["text_key"])
+            self.add_goal(record["blueprint"])
         self.stats = Counter()
 
     def write(self, name, record):
         with self.lock:
             with (self.folder / name).open("a") as handle:
                 handle.write(json.dumps(record, default=str) + "\n")
+
+    def add_goal(self, bp):
+        goal = bp.get("provenance", {}).get("goal")
+        if goal:
+            for env in bp["envs"]:
+                self.goals.setdefault(env["conglomerate_id"], []).append(goal)
+
+    def recent_goals(self, cluster_ids, limit=10):
+        with self.lock:
+            return [g for cid in cluster_ids for g in self.goals.get(cid, [])[-limit:]]
 
     def duplicate(self, key):
         with self.lock:
@@ -153,6 +168,8 @@ def solve(chat, root, config, bp, out, tags, probes=None):
             out.write("episodes.jsonl", {"id": bp["id"], "text_key": text_key(bp), "tags": tags, "attempt": attempt, "teacher": chat.model,
                                          "blueprint": bp, "episode": episode, "verdict": verdict})
             out.count(f"accepted/{tags['family']}/{tags['variant']}")
+            with out.lock:
+                out.add_goal(bp)
             return True
     out.write("rejections.jsonl", {"stage": "rollout", "tags": tags, "blueprint_id": bp["id"], "verdict": last, "debug": debug_of(bp, episode)})
     out.count(f"rejected_rollout/{tags['family']}/{tags['variant']}")
@@ -177,7 +194,7 @@ def apply_transforms(chat, root, config, probes, bp, axes, rng, out):
     """The drawn transforms applied to a validated base, in a fixed order, then one reference run. Returns the one blueprint to keep, or None when a
     drawn transform cannot apply or the result does not replay (counted and written to rejections.jsonl). The base is never kept next to it."""
     options = teacher_options(config, "text")
-    builders = {"withheld": lambda b: construct.miss_param_variant(chat, b, rng, options),
+    builders = {"withheld": lambda b: construct.miss_param_variant(chat, b, rng, options, required=blueprints.required_params(root, b)),
                 "tool_unavailable": lambda b: blueprints.miss_func_variant(b, rng),
                 "no_call_turn": lambda b: construct.answerable_turn(chat, b, rng, options)}
     current = bp
@@ -235,27 +252,24 @@ def run_item(chat, root, config, probes, congs, args, item, out):
         if bp is None:
             out.write("rejections.jsonl", {"stage": "construct", "family": family, "env": envs[0], "index": index, "reason": reason})
             out.count("rejected_construct/memory")
-        elif not out.duplicate(text_key(bp)):
-            solve(chat, root, config, bp, out, tags_of(bp, kind))
-        return
+            return False
+        return not out.duplicate(text_key(bp)) and solve(chat, root, config, bp, out, tags_of(bp, kind))
     if family == "web_search":
         bp, reason = web.construct_web(chat, root, config, corpus_of(root), rng, index, text_options=teacher_options(config, "text"))
         if bp is None:
             out.write("rejections.jsonl", {"stage": "construct", "family": family, "index": index, "reason": reason})
             out.count("rejected_construct/web_search")
-        elif not out.duplicate(text_key(bp)):
-            solve(chat, root, config, bp, out, tags_of(bp, kind))
-        return
+            return False
+        return not out.duplicate(text_key(bp)) and solve(chat, root, config, bp, out, tags_of(bp, kind))
     if family == "mt_state":
-        run_mt_state(chat, root, config, probes, args, envs, index, rng, out)
-        return
+        return run_mt_state(chat, root, config, probes, args, envs, index, rng, out)
     siblings = {e: congs[e]["conglomerates"] for e in envs}
     chosen = []
     for env_id in envs:
         pool = [c for c in siblings[env_id] if "single_turn" in c["families"]]
         if not pool:
             out.count(f"no_conglomerate/{env_id}")
-            return
+            return False
         chosen.append(rng.choices(pool, weights=[c["weight"] for c in pool])[0])
     try:
         others = [c for e, cs in congs.items() if e != envs[0] for c in cs["conglomerates"] if "single_turn" in c["families"]]
@@ -268,15 +282,15 @@ def run_item(chat, root, config, probes, congs, args, item, out):
     if bp is None:
         out.write("rejections.jsonl", {"stage": "construct", "family": family, "kind": kind, "envs": envs, "index": index, "reason": reason})
         out.count(f"rejected_construct/{family}/{kind}")
-        return
+        return False
     if blueprints.validate(bp):
         out.write("rejections.jsonl", {"stage": "validate", "blueprint_id": bp["id"], "reason": blueprints.validate(bp)})
         out.count(f"rejected_validate/{family}/{kind}")
-        return
+        return False
     if out.duplicate(text_key(bp)):
         out.count("duplicate")
-        return
-    solve(chat, root, config, bp, out, tags_of(bp, kind), probes)
+        return False
+    return solve(chat, root, config, bp, out, tags_of(bp, kind), probes)
 
 
 def run_mt_state(chat, root, config, probes, args, envs, index, rng, out):
@@ -291,7 +305,7 @@ def run_mt_state(chat, root, config, probes, args, envs, index, rng, out):
                 pool = [c for c in pool if axes_module.capabilities([c], probes)[name]]
         if not pool:
             out.count(f"no_conglomerate/{env_id}")
-            return
+            return False
         chosen.append(rng.choices(pool, weights=[c["weight"] for c in pool])[0])
     axes_rng = random.Random(seed_of(args.seed, "axes", "+".join(envs), index))      # the same draws in every arm
     axes = axes_module.draw(axes_rng, config, axes_module.capabilities(chosen, probes), force=args.force, only_perturbed=args.perturbed_only)
@@ -299,16 +313,17 @@ def run_mt_state(chat, root, config, probes, args, envs, index, rng, out):
         out.count(f"axis_blocked/{name}")
     if args.perturbed_only and not axes_module.perturbed(axes):
         out.count("no_perturbation_possible")
-        return
+        return False
     if axes["large_results"]:
         worlds = "skewed"
     else:
         worlds = {e: (rng.choice(worlds_of(root, e)) if args.worlds == "mix" else "normal") for e in envs}
     try:
         bp, reason = construct.construct_mt(chat, root, config, probes, chosen, siblings, rng, index, fixture=worlds, plan_options=teacher_options(config, "plan"),
-                                            text_options=teacher_options(config, "text"), axes=axes, graphs=arm["graphs"], graph_info=arm["graph_info"])
+                                            text_options=teacher_options(config, "text"), axes=axes, graphs=arm["graphs"], graph_info=arm["graph_info"],
+                                            avoid=out.recent_goals([c["id"] for c in chosen]))
         if bp is not None and axes["large_results"]:
-            total = sum(c["result_chars"] for t in bp["turns"] for c in t["expected_calls"])
+            total = blueprints.result_chars_total(bp)
             if total < config["generation"]["long_context_min_chars"]:
                 bp, reason = None, f"large results too small ({total} chars)"
         if bp is not None:
@@ -326,17 +341,58 @@ def run_mt_state(chat, root, config, probes, args, envs, index, rng, out):
         if reason != "transform":
             out.write("rejections.jsonl", {"stage": "construct", "family": "mt_state", "arm": arm["name"], "envs": envs, "index": index, "axes": axes, "reason": reason})
             out.count("rejected_construct/mt_state")
-        return
+        return False
     problems = blueprints.validate(bp)
     if problems:
         out.write("rejections.jsonl", {"stage": "validate", "blueprint_id": bp["id"], "reason": problems})
         out.count("rejected_validate/mt_state")
-        return
+        return False
     if out.duplicate(text_key(bp)):
         out.count("duplicate")
-        return
+        return False
     tags = {**tags_of(bp), "arm": arm["name"], "axes": axes, "perturbed": axes_module.perturbed(axes)}
-    solve(chat, root, config, bp, out, tags, probes)
+    return solve(chat, root, config, bp, out, tags, probes)
+
+
+def drive_quota(chat, root, config, probes, congs, options, env_id, out):
+    """Attempts on one env (for web search, one corpus) until it holds `options.target` accepted episodes. v1_quota decides which kind of episode each
+    attempt tries: the plain episode and the perturbations for multi-turn, the call shapes for single-turn, the abstention kinds, one kind otherwise."""
+    summary_path = Path(out.folder) / "quota_summary.json"
+    family, settings = options.family, config["generation"]["quota"]
+    shares, forced = {"plain": 1}, {}
+    if family in ("mt_state", "single_turn", "abstention"):
+        clusters = [c for c in congs[env_id]["conglomerates"] if family == "mt_state" and "mt_state" in c["families"] or family != "mt_state" and "single_turn" in c["families"]]
+        if not clusters:
+            summary_path.write_text(json.dumps({"target": 0, "accepted": 0, "attempts": 0, "by_kind": {}, "note": f"no {family} cluster in this arm's set"}))
+            print(f"{env_id}: no {family} cluster", flush=True)
+            return
+    if family == "mt_state":
+        caps = [axes_module.capabilities([c], probes) for c in clusters]
+        shares = {k: v for k, v in settings["shares"].items() if k == "plain" or any(cap[k] for cap in caps)}
+        forced = {k: argparse.Namespace(**{**vars(options), "force": {p: p == k for p in axes_module.PERTURBATIONS}}) for k in shares}
+        writes = sum(1 for t in probes[env_id]["tools"].values() if t.get("class") == "write")
+        target = quota_module.target_of(settings, writes) if options.target == "auto" else int(options.target)
+    else:
+        kinds = {"single_turn": families.SINGLE_KINDS, "abstention": families.ABSTENTION_KINDS}.get(family)
+        shares = {k: 1 for k in kinds} if kinds else shares
+        target = int(options.target)
+    quota = quota_module.Quota(out.folder, target, set(shares), {**settings, "shares": shares})
+
+    def worker():
+        while (pick := quota.next()) is not None:
+            kind, index = pick
+            accepted = False
+            try:
+                item = (family, kind if family in ("single_turn", "abstention") else None, [env_id], index)
+                accepted = bool(run_item(chat, root, config, probes, congs, forced.get(kind, options), item, out))
+            finally:
+                quota.report(kind, accepted)
+
+    with ThreadPoolExecutor(max_workers=options.workers) as pool:
+        for future in [pool.submit(worker) for _ in range(options.workers)]:
+            future.result()
+    summary_path.write_text(json.dumps(quota.summary(), indent=1))
+    print(env_id, json.dumps(quota.summary()), flush=True)
 
 
 def main(argv=None):
@@ -361,6 +417,7 @@ def main(argv=None):
     gen.add_argument("--perturbed-only", action="store_true", help="mt_state only: every episode gets exactly one of the benchmark-grounded perturbations (missing value, missing tool, large results)")
     gen.add_argument("--force", help="mt_state only, JSON of axis values to force (a smoke test of every code path), e.g. '{\"failure\": true}'")
     gen.add_argument("--worlds", choices=["mix", "normal"], default="mix", help="mix: each multi-turn blueprint picks one of the env's worlds; normal: always the default world")
+    gen.add_argument("--target", help="accepted episodes wanted per env (for web search, in total): a number, or `auto` for the multi-turn quota formula of the config; attempts continue until it is met, and a rerun continues from the saved state")
     gen.add_argument("--config")
     options = parser.parse_args(argv)
     if options.command == "probe":
@@ -379,9 +436,13 @@ def main(argv=None):
         options.arm = arm_context(config, probes, options.arm)
         congs = options.arm["congs"]
     teacher = config["teacher"]
-    chat = Chat(teacher["base_url"], teacher.get("model"))
+    chat = Chat(teacher["base_url"], teacher.get("model"), timeout=teacher.get("timeout", 900))
     print(f"teacher {chat.model}", flush=True)
     out = Output(options.out)
+    if options.target:
+        for env_id in options.env or (["a005_tavily"] if options.family == "web_search" else []):
+            drive_quota(chat, root, config, probes, congs, options, env_id, out)
+        return
     groups = [[e] for e in options.env or []] + [c.split("+") for c in options.combo or []]
     if options.family == "web_search":
         groups = [["a005_tavily"]]
