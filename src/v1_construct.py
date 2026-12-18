@@ -583,7 +583,7 @@ def construct_mt(chat, root, config, probes, conglomerates, siblings, rng, seed,
         messages = [*messages, {"role": "assistant", "content": reply.get("content") or ""},
                     {"role": "user", "content": f"That plan was rejected: {error}{tool_schema_hint(error, menu)}\nFix it and reply with the full corrected JSON."}]
     else:
-        return None, f"plan_failed: {last_error[:240]} | last plan: {last_reply[:700]}"
+        return None, f"plan_failed: {last_error[:600]} | last plan: {last_reply[:12000]}"
     problems = validate({**bp, "turns": [{**t, "user_text": t["user_text"]} for t in bp["turns"]]})
     if problems:
         return None, f"invalid: {problems[:3]}"

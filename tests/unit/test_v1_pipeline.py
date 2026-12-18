@@ -321,6 +321,67 @@ def test_research_needs_the_answer_and_its_page_retrieved_in_two_lookups():
     assert not acc.score(bp, episode("founded in 1987", text="Maybe 1990."))["ok"]
 
 
+def test_an_env_crash_in_a_tool_result_is_never_an_accepted_episode():
+    bp = {"turns": [{"expected_behavior": "act", "expected_calls": [], "checkpoint": {"mode": "full", "rows": {}}}]}
+
+    def episode(error):
+        result = {"ok": False, "error": error}
+        return {"turns": [{"turn": 1, "final_text": "Sorry, that failed.", "steps": 2, "error": None, "rows": {}}], "calls": [{"turn": 1, "tool": "create_statuses", "result": result}]}
+
+    crash = {"type": "internal_error", "message": "create_statuses: TypeError: unhashable type: 'dict'"}
+    assert acc.score(bp, episode(crash))["turns"][0]["reasons"] == ["the env crashed in ['create_statuses']"]
+    assert acc.score(bp, episode({"type": "transient_error", "message": "Internal Server Error", "code": "bad_gateway"}))["ok"]      # a modeled 502 is the product's answer
+
+
+def test_a_turn_stops_when_the_conversation_passes_the_context_cap():
+    class Session:
+        menu, visible, calls = {}, set(), []
+
+        def execute(self, name, arguments, turn=None):
+            return {"ok": True, "result": "x" * 5000}
+
+    def chat(messages, tools=None, **options):
+        return {"content": "", "tool_calls": [{"id": "c", "function": {"name": "list_all", "arguments": "{}"}}]}
+
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "go"}]
+    text, steps, error = acc.run_turn(chat, Session(), messages, 1, {}, max_context_chars=12000)
+    assert error == "context_cap" and 2 <= steps <= 4 and sum(len(m.get("content") or "") for m in messages) < 20000
+    assert acc.run_turn(chat, Session(), [{"role": "user", "content": "go"}], 1, {})[2] == "step_limit"      # without a cap only the step limit stops it
+
+
+@needs_envs
+def test_load_env_answers_none_only_for_a_world_the_env_does_not_have(monkeypatch):
+    import importlib
+    import v1_envs
+    module = importlib.import_module("envs.a003_smartcar.env")
+    assert v1_envs.load_env(ROOT, "a003_smartcar", "no_such_world") is None
+    assert v1_envs.load_env(ROOT, "a003_smartcar", "normal") is not None
+
+    def broken(name):
+        raise RuntimeError("the Mem0 env runs its library in a child process: run setup_venv.sh")
+
+    monkeypatch.setattr(module, "load_fixture", broken)
+    for world in ("normal", "skewed"):
+        monkeypatch.delitem(v1_envs._FIXTURES, ("a003_smartcar", world), raising=False)
+        with pytest.raises(RuntimeError, match="setup_venv.sh"):
+            v1_envs.load_env(ROOT, "a003_smartcar", world)
+    assert ("a003_smartcar", "skewed") not in v1_envs._FIXTURES       # a failure is not remembered as a missing world
+
+
+def test_a_restored_tool_has_to_be_used_on_the_restore_turn():
+    bp = {"turns": [{"expected_behavior": "act", "menu_delta": {"remove": [], "restore": ["json_forget"]}, "expected_calls": [{"tool": "json_forget", "args": {}}],
+                     "checkpoint": {"mode": "full", "rows": {}}}]}
+
+    def episode(tools):
+        return {"turns": [{"turn": 1, "final_text": "Done.", "steps": 2, "error": None, "rows": {}}],
+                "calls": [{"turn": 1, "tool": t, "class": "write", "result": {"ok": True, "result": 1}, "arguments": {}} for t in tools]}
+
+    assert acc.score(bp, episode(["json_forget"]))["ok"]
+    assert acc.score(bp, episode(["json_forget", "pubsub_numsub"]))["ok"]
+    assert acc.score(bp, episode([]))["turns"][0]["reasons"] == ["the restored tool ['json_forget'] was not used"]
+    assert not acc.score(bp, episode(["pubsub_numsub"]))["ok"]
+
+
 # ---- decontamination and near duplicates
 
 @needs_envs

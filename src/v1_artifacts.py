@@ -6,6 +6,7 @@ what no longer works, so anyone can rebuild the same state from these files and 
 
     python src/v1_artifacts.py export --all
     python src/v1_artifacts.py verify --all
+    python src/v1_artifacts.py publish --env <env>      # writes envs/<env>/deps/ of the env repo, which a fresh clone reads
 """
 
 from __future__ import annotations
@@ -20,9 +21,11 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from .v1_envs import load_config, run_step, load_env, multistep_root, unique_keys
+    from .v1_arms import callable_tools
+    from .v1_envs import load_config, resolve_tools, run_step, load_env, multistep_root, unique_keys
 else:
-    from v1_envs import load_config, run_step, load_env, multistep_root, unique_keys
+    from v1_arms import callable_tools
+    from v1_envs import load_config, resolve_tools, run_step, load_env, multistep_root, unique_keys
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -90,24 +93,50 @@ def verify_env(config, root, env_id, out_dir):
 
 
 def rebase(config, root, env_id, out_dir):
-    """The env spec changed on purpose (a schema gained parameters): when every recipe still replays, pin the new spec hash in the probe and the artifact.
-    Returns (replayed, other failures); the hash is changed only when there are none."""
+    """The env spec changed on purpose (a schema gained parameters or its required lists): when every recipe still replays, pin the new spec hash in the probe
+    and the artifact, and take each tool's required parameters from the new spec. Returns (replayed, other failures); nothing is changed when there are failures."""
     checked, failures = verify_env(config, root, env_id, out_dir)
     other = [f for f in failures if f[0] != "(env spec)"]
     if other:
         return checked, other
     spec = hashlib.sha256((Path(root) / "envs" / env_id / "spec" / "domain.json").read_bytes()).hexdigest()[:16]
+    required = {name: tool.required for name, tool in resolve_tools(root, env_id, config["envs"].get(env_id, {}).get("omit", ())).items()}
     for path in (REPO / config["runs_dir"] / "probe" / f"{env_id}.json", Path(out_dir) / env_id / "recipes.json"):
         data = json.loads(path.read_text())
         data["domain_hash"] = spec
+        for name, tool in data["tools"].items():
+            if "required" in tool and name in required:
+                tool["required"] = required[name]
         path.write_text(json.dumps(data, indent=1, sort_keys=True, default=str))
     return checked, []
+
+
+def publish(config, root, env_id, out_dir):
+    """`envs/<env>/deps/` of the env repo, the inputs generation reads in a fresh clone, from the exported artifacts (`export` first) and the working folder:
+    the four exported files, the graph-free menus, the tools callable on the seeded world, and a manifest pinning them to the env spec."""
+    runs, folder = REPO / config["runs_dir"], Path(root) / "envs" / env_id / "deps"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in ("probe.json", "recipes.json", "deps.json", "conglomerates.json"):
+        (folder / name).write_text((Path(out_dir) / env_id / name).read_text())
+    (folder / "conglomerates_free.json").write_text((runs / "conglomerates_free" / f"{env_id}.json").read_text())
+    graph = json.loads((folder / "deps.json").read_text())
+    (folder / "callable.json").write_text(json.dumps({"env": env_id, "deps_version": graph["deps_version"], "tools": sorted(callable_tools(graph))}, indent=1))
+    probe = json.loads((folder / "probe.json").read_text())
+    spec = hashlib.sha256((Path(root) / "envs" / env_id / "spec" / "domain.json").read_bytes()).hexdigest()[:16]
+    if spec != probe["domain_hash"] or spec != graph["domain_hash"]:
+        raise SystemExit(f"{env_id}: the probe ({probe['domain_hash']}) or the graph ({graph['domain_hash']}) was made for another env spec than {spec}")
+    manifest = {"env": env_id, "deps_version": graph["deps_version"], "method_version": config["method_version"], "domain_hash": spec, "spec_sha256_16": spec, "world": probe["fixture"],
+                "seed": config["probe"]["seed"], "tools": len(graph["tools"]),
+                "summary": {k: probe[k] for k in ("tools_total", "eligible_candidates", "reachable_eligible", "reachability", "writes_eligible", "writes_reachable")},
+                "files": {p.name: hashlib.sha256(p.read_bytes()).hexdigest()[:16] for p in sorted(folder.glob("*.json")) if p.name != "manifest.json"}}
+    (folder / "manifest.json").write_text(json.dumps(manifest, indent=1, sort_keys=True))
+    return manifest
 
 
 def main(argv=None):
     os.chdir(Path(__file__).resolve().parent)
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["export", "verify", "rebase"])
+    parser.add_argument("command", choices=["export", "verify", "rebase", "publish"])
     parser.add_argument("--env", action="append")
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--out", default=str(REPO / "artifacts" / "v1"))
@@ -120,6 +149,11 @@ def main(argv=None):
         manifest = export(config, root, envs, options.out)
         for env_id, s in manifest["envs"].items():
             print(f"{env_id}: {s['reachable_eligible']}/{s['eligible_candidates']} tools reachable ({s['reachability']:.0%}), {s['writes_reachable']}/{s['writes_eligible']} writes")
+        return 0
+    if options.command == "publish":
+        for env_id in envs:
+            manifest = publish(config, root, env_id, options.out)
+            print(f"{env_id}: {manifest['tools']} tools, spec {manifest['domain_hash']}")
         return 0
     if options.command == "rebase":
         for env_id in envs:

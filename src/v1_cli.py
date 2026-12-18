@@ -146,7 +146,8 @@ def solve(chat, root, config, bp, out, tags, probes=None):
                 episode = acceptance.rollout_calls(chat, root, bp, options)
                 verdict = acceptance.score_calls(bp, episode)
             else:
-                episode = acceptance.rollout(chat, root, bp, options, volatile_kinds=blueprints.volatile_of(probes, bp) if probes else None)
+                episode = acceptance.rollout(chat, root, bp, options, volatile_kinds=blueprints.volatile_of(probes, bp) if probes else None,
+                                             max_context_chars=config["generation"]["max_context_chars"])
                 verdict = acceptance.score(bp, episode)
         except TeacherUnavailable:
             raise

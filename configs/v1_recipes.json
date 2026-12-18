@@ -78456,8 +78456,8 @@
    ],
    "args": {
     "tenantToken": "tt-91ab",
-    "privateKey": "-----BEGIN PRIVATE KEY-----\nMIIEvQ\n-----END PRIVATE KEY-----",
-    "publicKey": "-----BEGIN PUBLIC KEY-----\nMIIBIj\n-----END PUBLIC KEY-----"
+    "privateKey": "mender-private-key-placeholder",
+    "publicKey": "mender-public-key-placeholder"
    },
    "why": "1NCE arguments follow the server's own rules (a plugin installation is uninstalled before the same plugin type is installed again, SIM extension on a SIM in its extension window)"
   },

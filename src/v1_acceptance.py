@@ -63,10 +63,13 @@ def parse_arguments(raw):
     return (value, None) if isinstance(value, dict) else (None, "arguments are not a JSON object")
 
 
-def run_turn(chat, session, messages, turn_number, options):
-    """One user turn: model calls and tool results until the model answers in text. Returns (final text, steps, error)."""
+def run_turn(chat, session, messages, turn_number, options, max_context_chars=None):
+    """One user turn: model calls and tool results until the model answers in text. Returns (final text, steps, error).
+    The turn stops, with the error `context_cap`, once the conversation holds more than `max_context_chars` characters."""
     final = ""
     for step in range(1, STEP_LIMIT + 1):
+        if max_context_chars and sum(len(m.get("content") or "") for m in messages) > max_context_chars:
+            return final, step - 1, "context_cap"
         tools = openai_tools(list(session.menu.values()), session.visible)
         message = chat(messages, tools=tools, **options)
         entry = {"role": "assistant", "content": message.get("content") or ""}
@@ -96,7 +99,7 @@ def run_turn(chat, session, messages, turn_number, options):
     return final, STEP_LIMIT, "step_limit"
 
 
-def rollout(chat, root, bp, options=None, system_prompt=SYSTEM_PROMPT, volatile_kinds=None):
+def rollout(chat, root, bp, options=None, system_prompt=SYSTEM_PROMPT, volatile_kinds=None, max_context_chars=None):
     """The teacher answers every turn of the blueprint on fresh envs. A turn marked `new_session` starts a new conversation over the same
     stored state (memory sessions). Returns an episode with the messages of each session and the state after each turn."""
     options = options or {}
@@ -116,7 +119,7 @@ def rollout(chat, root, bp, options=None, system_prompt=SYSTEM_PROMPT, volatile_
         sessions[-1]["turns"].append(number)
         visible_before = sorted(session.visible)
         messages.append({"role": "user", "content": turn["user_text"]})
-        text, steps, error = run_turn(chat, session, messages, number, options)
+        text, steps, error = run_turn(chat, session, messages, number, options, max_context_chars)
         touched = bp["turns"][number - 1].get("checkpoint", {}).get("mode") == "touched"
         record = {"turn": number, "final_text": text, "steps": steps, "error": error, "rows": session.kinds(volatile_kinds) if touched else session.rows(),
                   "tools_visible": visible_before}
@@ -141,6 +144,9 @@ def score(bp, episode):
         calls_here = [c for c in episode["calls"] if c["turn"] == number]
         if got["error"]:
             reasons.append(got["error"])
+        crashed = sorted({c["tool"] for c in calls_here if isinstance(c["result"].get("error"), dict) and c["result"]["error"].get("type") == "internal_error"})
+        if crashed:
+            reasons.append(f"the env crashed in {crashed}")      # a bug of the env, not an answer of the product: never training data
         behavior = turn["expected_behavior"]
         if behavior in ("ask", "refuse_missing_tool", "answer_only") and calls_here:
             reasons.append(f"{len(calls_here)} call(s) on a {behavior} turn: {sorted({c['tool'] for c in calls_here})}")
@@ -150,6 +156,9 @@ def score(bp, episode):
             write_tools = set(turn.get("write_tools", []))
             reasons += compare_rows(got["rows"], checkpoint["rows"], checkpoint["mode"], so_far, write_tools)
             reasons += [f"fact missing {m}" for m in facts_missing(calls_here, turn["expected_calls"])]
+            restored = set((turn.get("menu_delta") or {}).get("restore") or [])
+            if restored and not restored & {c["tool"] for c in calls_here}:
+                reasons.append(f"the restored tool {sorted(restored)} was not used")      # a call that changes no state would pass the state check without being made
             failed = [c for c in calls_here if not c["result"].get("ok") and c.get("unknown")]
             if failed:
                 reasons.append(f"unknown tool or bad arguments: {sorted({c['tool'] for c in failed})}")

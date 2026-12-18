@@ -162,15 +162,17 @@ class Checked:
 
 
 def load_env(root, env_id, fixture="normal", seed=0):
-    """Build the env on a fixture and reset it. Returns None when the env has no such fixture.
-    Fixture data is built once per process (some take 20 s) and copied for each env."""
+    """Build the env on a fixture and reset it. Returns None when the env has no world of that name (never for `normal`); any other failure of the fixture
+    raises, with the env's own message. Fixture data is built once per process (some take 20 s) and copied for each env."""
     domain = load_domain(root, env_id)
     module = importlib.import_module(f"envs.{env_id}.env")
     with _LOCK:
         if (env_id, fixture) not in _FIXTURES:
             try:
                 _FIXTURES[(env_id, fixture)] = module.load_fixture(f"{fixture}.json")
-            except Exception:
+            except Exception as error:
+                if fixture == "normal" or not (isinstance(error, FileNotFoundError) or "unknown variant" in str(error)):
+                    raise
                 _FIXTURES[(env_id, fixture)] = None
         data = _FIXTURES[(env_id, fixture)]
     if data is None:

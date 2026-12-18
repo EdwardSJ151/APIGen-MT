@@ -442,6 +442,7 @@
     "long_context_min_chars": 8000,
   "large_result_bytes": 3000,
   "max_result_chars": 300000,
+  "max_context_chars": 384000,
   "shared": {"single_turn": {"per_env": 24}, "abstention": {"per_env": 12}, "memory": {"per_backend": 300}, "web_search": {"total": 500}},
   "quota": {
    "scale": 5,
