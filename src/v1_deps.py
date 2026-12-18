@@ -452,7 +452,7 @@ def instantiate(steps, entities, rng):
     chosen = {}
     for kind in sorted({k for s in steps for k in kinds_in(s["args"])}):
         if entities.get(kind):
-            chosen[kind] = rng.choice(sorted(entities[kind]))
+            chosen[kind] = rng.choice(sorted(entities[kind], key=str))
     return [{"tool": s["tool"], "args": fresh_names(use_defaults(s["args"], chosen), suffix)} for s in steps]
 
 

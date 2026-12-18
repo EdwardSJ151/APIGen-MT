@@ -78,10 +78,12 @@ class Corpus:
     def subject(self, page):
         return norm_text(re.split(r"\s[-|–:]\s", page["title"])[0])
 
-    def chain(self, rng, hops=2):
+    def chain(self, rng, hops=2, avoid=()):
+        """A chain of linked pages; its first page is never one of `avoid` (the start pages of earlier questions)."""
         graph = self.links()
+        starts = sorted(set(graph) - set(avoid))
         for _ in range(200):
-            a = rng.choice(sorted(graph))
+            a = rng.choice(starts)
             path = [a]
             for _ in range(hops):
                 options = [t for t in graph.get(path[-1], []) if t not in path and t in graph or (len(path) == hops and t not in path)]
@@ -136,12 +138,14 @@ def check(question, answer, pages):
     return None
 
 
-def construct_web(chat, root, config, corpus, rng, seed, text_options=None, tries=3):
+def construct_web(chat, root, config, corpus, rng, seed, text_options=None, tries=3, scope=None):
     """Returns (blueprint, None) or (None, reason)."""
     hops = rng.choice((2, 2, 3))
-    pages = corpus.chain(rng, hops)
+    pages = corpus.chain(rng, hops, scope.covered() if scope else ())
     if pages is None:
         return None, "no chain"
+    if scope:
+        scope.note(items={pages[0]["id"]})
     who = persona(rng)
     last = "no question"
     for _ in range(tries):

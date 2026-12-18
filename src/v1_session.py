@@ -49,8 +49,25 @@ def product_of(env_id):
 TIMESTAMP_IN_TEXT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?")
 
 
+def without_closing_punctuation(node):
+    """A stored value with the sentence punctuation and spaces at the end of its free-text strings (those with a space in them) removed: a period the
+    user's sentence put after a description is not another state. A single word (a name, an id, a code) is left as it is."""
+    if isinstance(node, dict):
+        return {k: without_closing_punctuation(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [without_closing_punctuation(v) for v in node]
+    if isinstance(node, str) and " " in node.strip():
+        return node.strip().rstrip(".!?;,").rstrip()
+    return node
+
+
 def row_hash(row):
-    """A stored row as a short hash, with every timestamp in it written the same way (see `same_instant`)."""
+    """A stored row (JSON text) as a short hash, with every timestamp in it written the same way (see `same_instant`) and the closing punctuation of
+    its free-text strings left out."""
+    try:
+        row = json.dumps(without_closing_punctuation(json.loads(row)), sort_keys=True, ensure_ascii=False)
+    except json.JSONDecodeError:
+        pass
     return hashlib.sha1(TIMESTAMP_IN_TEXT.sub(lambda m: same_instant(m.group(0)), row).encode()).hexdigest()[:16]
 
 

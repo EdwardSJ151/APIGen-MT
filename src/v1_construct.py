@@ -62,7 +62,7 @@ def parse_json(text):
     raise ValueError("unterminated JSON object")
 
 
-def suggest_path(rng, probe, members, wanted, large=None):
+def suggest_path(rng, probe, members, wanted, large=None, scope=None):
     """A walk over verified edges inside the menu that has about `wanted` reachable calls. `large`: tools whose answers are big on the
     skewed fixture; a long-context blueprint starts from one of them."""
     successors = {}
@@ -72,7 +72,7 @@ def suggest_path(rng, probe, members, wanted, large=None):
     tools = probe["tools"]
     starts = sorted(set(successors) & {n for n in members if tools[n]["class"] == "read"}) or sorted(members)
     big = sorted(n for n in (large or ()) if n in members)
-    path = [rng.choice(big or starts)]
+    path = [scope.pick(big or starts) if scope else rng.choice(big or starts)]
     while len(path) < wanted:
         options = sorted(successors.get(path[-1], set()) - set(path))
         if not options:
@@ -86,14 +86,15 @@ def suggest_path(rng, probe, members, wanted, large=None):
     return path[: max(wanted, 1)]
 
 
-def anchors(rng, probe, members, wanted, large=None):
+def anchors(rng, probe, members, wanted, large=None, scope=None):
     """Tools to start a plan from when the graph is not used: a few random tools of the menu, at least one write. The teacher plans the rest
     and has to find out for itself what must exist before a tool works."""
     tools = probe["tools"]
     names = sorted(members)
     writes = [n for n in names if tools[n]["class"] == "write"]
     big = sorted(n for n in (large or ()) if n in members)
-    picked = [rng.choice(big)] if big else [rng.choice(writes)] if writes else []
+    first = (lambda pool: scope.pick(pool) if scope else rng.choice(pool))
+    picked = [first(big)] if big else [first(writes)] if writes else []
     if big and writes and rng.random() < 0.5:
         picked.append(rng.choice(writes))
     rest = [n for n in names if n not in picked]
@@ -102,7 +103,7 @@ def anchors(rng, probe, members, wanted, large=None):
     return picked
 
 
-def spine(graph, members, probe, rng, wanted, large=None):
+def spine(graph, members, probe, rng, wanted, large=None, scope=None):
     """The verified skeleton of one or more goal tools of the menu (d4 graph): the setup calls first, ids taken from earlier answers.
     A further goal is chosen among tools that share a kind of entity with the steps so far, so the sequence stays about one thing. `large`: tools
     whose answers are big on the skewed world; the first goal comes from them when the episode is a large-results one.
@@ -114,7 +115,7 @@ def spine(graph, members, probe, rng, wanted, large=None):
     while len(steps) < wanted and len(goals) < 4 and usable:
         near = [n for n in usable if n not in goals and steps and set(kinds_in(skeleton_of(tools[n]))) & set(kinds_in([s["args"] for s in steps]))]
         big = sorted(n for n in (large or ()) if n in usable)
-        goal = rng.choice(near or writes or usable) if goals else rng.choice(big or writes or usable)
+        goal = rng.choice(near or writes or usable) if goals else scope.pick(big or writes or usable) if scope else rng.choice(big or writes or usable)
         steps = skeleton_of(tools[goal]) if not steps else merge(steps, skeleton_of(tools[goal]))
         goals.append(goal)
     return steps, goals
@@ -466,7 +467,7 @@ def drop_unstated(bp, menu):
 
 def avoid_rule(goals):
     """The goals of tasks already written for the same cluster, so the next plan is a different one (fewer repeats, fewer wasted rollouts)."""
-    return [f"- Tasks already written on this product (plan a different one: other tools, other objects, another kind of request): {' | '.join(goals)}"] if goals else []
+    return ["- Tasks already planned on this product (plan a different one: other tools, other objects, another kind of request):\n" + "\n".join(f"  * {g}" for g in goals)] if goals else []
 
 
 def large_rules(axes, probes, envs, config):
@@ -479,7 +480,7 @@ def large_rules(axes, probes, envs, config):
 
 
 def construct_mt(chat, root, config, probes, conglomerates, siblings, rng, seed, fixture="normal", plan_options=None, text_options=None,
-                 axes=None, graphs=None, graph_info=True, avoid=()):
+                 axes=None, graphs=None, graph_info=True, scope=None, similar_limit=1.0):
     """One MT-state blueprint over one conglomerate (or two, for a combo). `siblings`: env_id -> all conglomerates of that env. `fixture` is one
     world name for every env, or a dict env_id -> world name.
     `axes`: the drawn values (v1_axes.draw); without them the depth, menu and style are drawn here as before.
@@ -500,14 +501,14 @@ def construct_mt(chat, root, config, probes, conglomerates, siblings, rng, seed,
         large = large_tools(probe, fx, config["generation"]["large_result_bytes"]) if fx == "skewed" else None
         members = set(conglomerate["tools"])
         if graph_info:
-            steps, goals = spine(graphs[env_id], members, probe, rng, wanted, large) if graphs else ([], [])
+            steps, goals = spine(graphs[env_id], members, probe, rng, wanted, large, scope) if graphs else ([], [])
             if steps:
                 spines[env_id] = steps
                 path = list(dict.fromkeys(s["tool"] for s in steps))
             else:
-                path = with_setup(suggest_path(rng, probe, members, wanted, large), probe)
+                path = with_setup(suggest_path(rng, probe, members, wanted, large, scope), probe)
         else:
-            path = anchors(rng, probe, members, wanted, large)
+            path = anchors(rng, probe, members, wanted, large, scope)
         names = choose_menu(rng, conglomerate, policy_name, path, others, config["conglomerates"]["menu_cap"] // len(conglomerates))
         parts.append((env_id, names, path))
         targets.append(wanted)
@@ -535,7 +536,7 @@ def construct_mt(chat, root, config, probes, conglomerates, siblings, rng, seed,
                              for env_id, _, path in parts)
     target = sum(targets)
     messages = plan_prompt(menu, path_specs, examples, entities, cases, rules, who, target, two_products=len(parts) > 1, docs_text=docs_text,
-                           spines=spines, graph_info=graph_info, extra_rules=[*([FAILURE_RULE] if axes.get("failure") else []), *large_rules(axes, probes, envs, config), *([f"- {WITHHELD_RULE}"] if axes.get("withheld") else []), *([f"- {MISSING_TOOL_RULE}"] if axes.get("tool_unavailable") else []), *avoid_rule(avoid)])
+                           spines=spines, graph_info=graph_info, extra_rules=[*([FAILURE_RULE] if axes.get("failure") else []), *large_rules(axes, probes, envs, config), *([f"- {WITHHELD_RULE}"] if axes.get("withheld") else []), *([f"- {MISSING_TOOL_RULE}"] if axes.get("tool_unavailable") else []), *avoid_rule(scope.goals() if scope else [])])
     provenance = {"seed": seed, "plan_prompt": prompt_hash(messages[0], messages[1]["content"][:200]), "repair_rounds": 0, "axes": axes, "graph_info": graph_info}
     family = "mt_state"
     required = required_params(root, {"envs": envs}) if axes.get("withheld") else None
@@ -572,6 +573,11 @@ def construct_mt(chat, root, config, probes, conglomerates, siblings, rng, seed,
             provenance["coupled"] = coupling(bp, menu)
             provenance["goal"] = str(plan.get("goal") or "")[:240]
             bp["provenance"] = provenance
+            if scope:
+                earlier = scope.too_close(provenance["goal"], similar_limit)
+                if earlier:
+                    return None, f"goal repeats an earlier one: {earlier[:100]}"
+                scope.note(provenance["goal"], {c["tool"] for t in bp["turns"] for c in t["expected_calls"]})
             break
         last_error = error
         messages = [*messages, {"role": "assistant", "content": reply.get("content") or ""},
@@ -618,6 +624,12 @@ def lookup_value(name, value):
     return bool((ID_NAME.search(str(name)) and " " not in str(value)) or (ID_LIKE.match(str(value)) and re.search(r"\d", str(value)) and " " not in str(value)))
 
 
+def typed_value(call, name, value, required):
+    """A literal a user could type out (not an id) for a parameter the assistant has to ask about: required, when `required` is given."""
+    return (isinstance(value, (str, int, float)) and not isinstance(value, bool) and len(str(value)) >= 3 and not lookup_value(name, value)
+            and (required is None or name in required.get(call["tool"], ())))
+
+
 def withheld_candidates(bp, required=None, said_by_user=True):
     """(turn index, call index, argument name, value) for a literal value of a turn that is one request with one call: the user said it in that turn's message
     (`said_by_user`; the plan stage has no messages yet and skips that), and nothing earlier in the conversation contains it, so the assistant could not infer it
@@ -630,8 +642,7 @@ def withheld_candidates(bp, required=None, said_by_user=True):
             said = norm_low(turn["user_text"])
             for c, call in enumerate(turn["expected_calls"]):
                 for name, value in call["args"].items():
-                    if isinstance(value, (str, int, float)) and not isinstance(value, bool) and len(str(value)) >= 3 and not lookup_value(name, value) \
-                            and (required is None or name in required.get(call["tool"], ())) and (not said_by_user or norm_low(value) in said) and norm_low(value) not in earlier:
+                    if typed_value(call, name, value, required) and (not said_by_user or norm_low(value) in said) and norm_low(value) not in earlier:
                         found.append((t, c, name, value))
         earlier += " " + norm_low(turn["user_text"]) + " " + " ".join(norm_low(json.dumps(c.get("resolved_args", c["args"]), default=str, ensure_ascii=False)) + " " + " ".join(map(norm_low, c.get("facts", [])))
                                                                     for c in turn["expected_calls"])
@@ -660,7 +671,10 @@ WITHHELD_RULE = ("One turn is a single request with exactly one call, and that c
 def withheld_problem(bp, required):
     if withheld_candidates(bp, required, said_by_user=False):
         return None
-    return f"A missing-value task needs this: {WITHHELD_RULE} No turn in the plan qualifies."
+    shared = [f"turn {t + 1}: {call['tool']} ({name})" for t, turn in enumerate(bp["turns"]) if turn["expected_behavior"] == "act" and len(turn["expected_calls"]) > 1
+              for call in turn["expected_calls"] for name, value in call["args"].items() if typed_value(call, name, value, required)]
+    where = f" These calls take a required value the user could type, but share a turn with other calls: {'; '.join(shared[:4])}. Put one of them in a turn of its own." if shared else ""
+    return f"A missing-value task needs this: {WITHHELD_RULE} No turn in the plan qualifies.{where}"
 
 
 def miss_param_variant(chat, bp, rng, options=None, tries=3, required=None):

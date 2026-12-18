@@ -111,7 +111,7 @@ def ask_json(chat, messages, options, key, tries=3, check=None):
     return None
 
 
-def construct_memory(chat, root, config, probes, congs, env_id, rng, seed, text_options=None, fixture="normal"):
+def construct_memory(chat, root, config, probes, congs, env_id, rng, seed, text_options=None, fixture="normal", scope=None, overlap=3):
     """Returns (blueprint, None) or (None, reason)."""
     options = text_options or {}
     probe = probes[env_id]
@@ -137,6 +137,11 @@ def construct_memory(chat, root, config, probes, congs, env_id, rng, seed, text_
     problem = sheet_ok(facts)
     if problem:
         return None, f"sheet: {problem}"
+    anchors = {norm(f["anchor"]) for f in facts}
+    if scope:
+        if len(anchors & scope.covered()) >= overlap:
+            return None, "sheet repeats the anchors of earlier ones"
+        scope.note(items=anchors)
     updates = [u for u in updates if norm(u.get("old_anchor", "")) in {norm(f["anchor"]) for f in facts} and norm(u.get("new_anchor", "")) in norm(u.get("text", ""))][:2]
     first = facts[: len(facts) // 2 + 1]
     second = facts[len(first):]

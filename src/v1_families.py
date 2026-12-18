@@ -12,10 +12,12 @@ import re
 
 if __package__:
     from .v1_blueprints import new_blueprint, reference_run, specs_of
+    from . import v1_ledger as ledger
     from .v1_construct import parse_json, persona
     from .v1_llm import prompt_hash
 else:
     from v1_blueprints import new_blueprint, reference_run, specs_of
+    import v1_ledger as ledger
     from v1_construct import parse_json, persona
     from v1_llm import prompt_hash
 
@@ -59,23 +61,26 @@ def literal_values(args):
     return list(dict.fromkeys(values))
 
 
-def pick_calls(rng, probe, members, kind):
+def pick_calls(rng, probe, members, kind, scope=None):
     tools = probe["tools"]
     ready = sorted(n for n in members if tools[n]["reachable"] and usable_calls(probe, n))
     if not ready:
         return None
+    lead = (lambda pool: scope.pick(pool) if scope else rng.choice(pool))      # the tool this attempt's rank in the scope points at
     if kind in ("simple", "multiple", "relevance", "irrelevance", "underspecified"):
-        name = rng.choice(ready)
+        name = lead(ready)
         return [{"tool": name, "args": rng.choice(usable_calls(probe, name))}]
     if kind == "parallel":
         many = [n for n in ready if len(usable_calls(probe, n)) >= 2]
         if not many:
             return None
-        name = rng.choice(many)
+        name = lead(many)
         sets = usable_calls(probe, name)
         count = rng.randint(2, min(4, len(sets)))
         return [{"tool": name, "args": a} for a in rng.sample(sets, count)]
-    names = rng.sample(ready, min(len(ready), rng.randint(2, 3)))
+    first = lead(ready)
+    others = [n for n in ready if n != first]
+    names = [first, *rng.sample(others, min(len(others), rng.randint(1, 2)))]
     calls = []
     for name in names:
         sets = usable_calls(probe, name)
@@ -142,7 +147,18 @@ def similar(a_names, b_names):
     return len(a & b) / max(1, len(a | b))
 
 
-def construct_single(chat, root, config, probes, conglomerate, other, rng, seed, kind, fixture="normal", text_options=None):
+def claim(scope, calls):
+    """False when an earlier attempt of the scope drew these same calls; otherwise they are noted (a rejected attempt stays retired)."""
+    if scope is None:
+        return True
+    key = ledger.call_key(calls)
+    if key in scope.keys:
+        return False
+    scope.note(items={c["tool"] for c in calls}, key=key)
+    return True
+
+
+def construct_single(chat, root, config, probes, conglomerate, other, rng, seed, kind, fixture="normal", text_options=None, scope=None):
     """One single-turn or abstention blueprint. `other` is a conglomerate of a different env (irrelevance only).
     Returns (blueprint, None) or (None, reason)."""
     text_options = text_options or {}
@@ -153,9 +169,11 @@ def construct_single(chat, root, config, probes, conglomerate, other, rng, seed,
         if other is None:
             return None, "no other env"
         other_env = other["id"].split(":")[0]
-        calls = pick_calls(rng, probes[other_env], set(other["tools"]), "simple")
+        calls = pick_calls(rng, probes[other_env], set(other["tools"]), "simple", scope)
         if not calls:
             return None, "no validated call in the other env"
+        if not claim(scope, calls):
+            return None, "request already used"
         menu_names = rng.sample(conglomerate["tools"], min(len(conglomerate["tools"]), rng.randint(1, 6)))
         if similar(menu_names, [calls[0]["tool"]]) > 0.15:
             return None, "request fits the menu by name"
@@ -169,9 +187,11 @@ def construct_single(chat, root, config, probes, conglomerate, other, rng, seed,
         bp = new_blueprint(family, envs, who, "irrelevant_menu", entries, [turn], config["method_version"], variant_kind=kind,
                            provenance={"seed": seed, "request_from": source_env, "kind": kind})
         return bp, None
-    calls = pick_calls(rng, probes[env_id], set(conglomerate["tools"]), kind)
+    calls = pick_calls(rng, probes[env_id], set(conglomerate["tools"]), kind, scope)
     if not calls:
         return None, "no validated call"
+    if not claim(scope, calls):
+        return None, "calls already used"
     menu_names = single_menu(rng, conglomerate, calls, kind)
     envs = [{"env_id": env_id, "fixture": fixture, "seed": 0, "conglomerate_id": conglomerate["id"]}]
     entries = [{"env_id": env_id, "tool": n} for n in menu_names]

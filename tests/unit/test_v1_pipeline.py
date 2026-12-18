@@ -944,6 +944,15 @@ def test_one_instant_written_two_ways_is_the_same_stored_row():
     assert ses.row_hash('{"note": "due 2024-01-15"}') != ses.row_hash('{"note": "due 2024-01-16"}')
 
 
+def test_a_period_after_a_free_text_value_is_not_another_state_but_a_changed_word_is():
+    a = '{"description": "Signed contracts with green coffee suppliers", "tags": ["quote only the current price"]}'
+    b = '{"description": "Signed contracts with green coffee suppliers.", "tags": ["quote only the current price. "]}'
+    assert ses.row_hash(a) == ses.row_hash(b)
+    assert ses.row_hash(a) != ses.row_hash(a.replace("green", "red"))
+    assert ses.row_hash('{"name": "supplier-contracts"}') != ses.row_hash('{"name": "supplier-contracts."}')     # a single word is compared as it is
+    assert ses.row_hash("not json at all") == ses.row_hash("not json at all")
+
+
 def test_the_user_does_not_state_a_value_a_call_takes_from_an_earlier_answer():
     turn = {"expected_calls": [{"tool": "update", "args": {"id": {"$ref": "4#/result/0/id"}, "name": "Support lead", "seats": 25}, "resolved_args": {"id": "10002", "name": "Support lead", "seats": 25}}]}
     assert construct.must_state(turn) == ["Support lead", "25"]
@@ -1104,6 +1113,7 @@ def test_a_turn_with_several_calls_is_never_withheld_from():
     required = {"make": {"name"}, "list": set()}
     assert [name for _, _, name, _ in construct.withheld_candidates(one, required)] == ["name"]
     assert construct.withheld_candidates(two, required) == []
+    assert "turn 1: make (name)" in construct.withheld_problem(two, required)
 
 
 def test_the_plan_stage_check_finds_a_qualifying_turn_before_any_message_is_written():

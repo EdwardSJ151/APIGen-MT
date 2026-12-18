@@ -16,6 +16,7 @@ import json
 import random
 import re
 import sys
+import traceback
 import threading
 import time
 from collections import Counter
@@ -29,6 +30,7 @@ if __package__:
     from . import v1_blueprints as blueprints
     from . import v1_construct as construct
     from . import v1_families as families
+    from . import v1_ledger as ledger_module
     from . import v1_memory as memory
     from . import v1_quota as quota_module
     from . import v1_web as web
@@ -41,6 +43,7 @@ else:
     import v1_blueprints as blueprints
     import v1_construct as construct
     import v1_families as families
+    import v1_ledger as ledger_module
     import v1_memory as memory
     import v1_quota as quota_module
     import v1_web as web
@@ -82,27 +85,15 @@ class Output:
         self.folder.mkdir(parents=True, exist_ok=True)
         self.lock = threading.Lock()
         self.seen = set()
-        self.goals = {}                              # cluster id -> goals of the accepted episodes built on it
+        self.ledger = ledger_module.Ledger(self.folder)
         for line in (self.folder / "episodes.jsonl").read_text().splitlines() if (self.folder / "episodes.jsonl").exists() else []:
-            record = json.loads(line)
-            self.seen.add(record["text_key"])
-            self.add_goal(record["blueprint"])
+            self.seen.add(json.loads(line)["text_key"])
         self.stats = Counter()
 
     def write(self, name, record):
         with self.lock:
             with (self.folder / name).open("a") as handle:
                 handle.write(json.dumps(record, default=str) + "\n")
-
-    def add_goal(self, bp):
-        goal = bp.get("provenance", {}).get("goal")
-        if goal:
-            for env in bp["envs"]:
-                self.goals.setdefault(env["conglomerate_id"], []).append(goal)
-
-    def recent_goals(self, cluster_ids, limit=10):
-        with self.lock:
-            return [g for cid in cluster_ids for g in self.goals.get(cid, [])[-limit:]]
 
     def duplicate(self, key):
         with self.lock:
@@ -136,13 +127,13 @@ def debug_of(bp, episode):
     """What the teacher did next to what was expected, short enough to read in a rejection record."""
     if episode is None:
         return None
-    expected = [[t["user_text"][:140], t["expected_behavior"], [[c["tool"], c.get("resolved_args", c["args"])] for c in t["expected_calls"]]] for t in bp["turns"]]
+    expected = [[t["user_text"][:600], t["expected_behavior"], [[c["tool"], c.get("resolved_args", c["args"])] for c in t["expected_calls"]]] for t in bp["turns"]]
     if "proposed" in episode:
         did = [[c["tool"], c["arguments"]] for c in episode["proposed"]]
     else:
         did = [[c["turn"], c["tool"], c["arguments"], c["result"].get("ok")] for c in episode.get("calls", [])]
-    text = [t["final_text"][:160] for t in episode.get("turns", [])]
-    return shorten({"expected": expected, "did": did, "replies": text})
+    text = [t["final_text"][:500] for t in episode.get("turns", [])]
+    return shorten({"expected": expected, "did": did, "replies": text}, strings=600)
 
 
 def solve(chat, root, config, bp, out, tags, probes=None):
@@ -168,8 +159,6 @@ def solve(chat, root, config, bp, out, tags, probes=None):
             out.write("episodes.jsonl", {"id": bp["id"], "text_key": text_key(bp), "tags": tags, "attempt": attempt, "teacher": chat.model,
                                          "blueprint": bp, "episode": episode, "verdict": verdict})
             out.count(f"accepted/{tags['family']}/{tags['variant']}")
-            with out.lock:
-                out.add_goal(bp)
             return True
     out.write("rejections.jsonl", {"stage": "rollout", "tags": tags, "blueprint_id": bp["id"], "verdict": last, "debug": debug_of(bp, episode)})
     out.count(f"rejected_rollout/{tags['family']}/{tags['variant']}")
@@ -245,24 +234,27 @@ def corpus_of(root):
 
 
 def run_item(chat, root, config, probes, congs, args, item, out):
-    family, kind, envs, index = item
+    family, kind, envs, index, slot = item
+    novelty = config["generation"]["novelty"]
     rng = random.Random(seed_of(args.seed, family, kind, "+".join(envs), index))
     if family == "memory":
-        bp, reason = memory.construct_memory(chat, root, config, probes, congs, envs[0], rng, index, text_options=teacher_options(config, "text"))
+        bp, reason = memory.construct_memory(chat, root, config, probes, congs, envs[0], rng, index, text_options=teacher_options(config, "text"),
+                                             scope=out.ledger.scope(f"memory:{envs[0]}", slot, index), overlap=novelty["memory_anchor_overlap"])
         if bp is None:
             out.write("rejections.jsonl", {"stage": "construct", "family": family, "env": envs[0], "index": index, "reason": reason})
             out.count("rejected_construct/memory")
             return False
         return not out.duplicate(text_key(bp)) and solve(chat, root, config, bp, out, tags_of(bp, kind))
     if family == "web_search":
-        bp, reason = web.construct_web(chat, root, config, corpus_of(root), rng, index, text_options=teacher_options(config, "text"))
+        bp, reason = web.construct_web(chat, root, config, corpus_of(root), rng, index, text_options=teacher_options(config, "text"),
+                                       scope=out.ledger.scope("web_search", slot, index))
         if bp is None:
             out.write("rejections.jsonl", {"stage": "construct", "family": family, "index": index, "reason": reason})
             out.count("rejected_construct/web_search")
             return False
         return not out.duplicate(text_key(bp)) and solve(chat, root, config, bp, out, tags_of(bp, kind))
     if family == "mt_state":
-        return run_mt_state(chat, root, config, probes, args, envs, index, rng, out)
+        return run_mt_state(chat, root, config, probes, args, envs, index, slot, rng, out)
     siblings = {e: congs[e]["conglomerates"] for e in envs}
     chosen = []
     for env_id in envs:
@@ -274,10 +266,12 @@ def run_item(chat, root, config, probes, congs, args, item, out):
     try:
         others = [c for e, cs in congs.items() if e != envs[0] for c in cs["conglomerates"] if "single_turn" in c["families"]]
         other = rng.choice(others) if others else None
-        bp, reason = families.construct_single(chat, root, config, probes, chosen[0], other, rng, index, kind, text_options=teacher_options(config, "text"))
+        bp, reason = families.construct_single(chat, root, config, probes, chosen[0], other, rng, index, kind, text_options=teacher_options(config, "text"),
+                                               scope=out.ledger.scope(f"{chosen[0]['id']}:{kind}", slot, index))
     except TeacherUnavailable:
         raise
     except Exception as error:
+        traceback.print_exc()
         bp, reason = None, f"crash {type(error).__name__}: {error}"
     if bp is None:
         out.write("rejections.jsonl", {"stage": "construct", "family": family, "kind": kind, "envs": envs, "index": index, "reason": reason})
@@ -293,7 +287,7 @@ def run_item(chat, root, config, probes, congs, args, item, out):
     return solve(chat, root, config, bp, out, tags_of(bp, kind), probes)
 
 
-def run_mt_state(chat, root, config, probes, args, envs, index, rng, out):
+def run_mt_state(chat, root, config, probes, args, envs, index, slot, rng, out):
     """One multi-turn episode: draw the axes, build the base for the axes that change the plan, apply the drawn transforms, keep that one."""
     arm = args.arm
     siblings = {e: arm["congs"][e]["conglomerates"] for e in envs}
@@ -321,7 +315,8 @@ def run_mt_state(chat, root, config, probes, args, envs, index, rng, out):
     try:
         bp, reason = construct.construct_mt(chat, root, config, probes, chosen, siblings, rng, index, fixture=worlds, plan_options=teacher_options(config, "plan"),
                                             text_options=teacher_options(config, "text"), axes=axes, graphs=arm["graphs"], graph_info=arm["graph_info"],
-                                            avoid=out.recent_goals([c["id"] for c in chosen]))
+                                            scope=out.ledger.scope("+".join(c["id"] for c in chosen), slot, index),
+                                            similar_limit=config["generation"]["novelty"]["goal_similarity"])
         if bp is not None and axes["large_results"]:
             total = blueprints.result_chars_total(bp)
             if total < config["generation"]["long_context_min_chars"]:
@@ -336,6 +331,7 @@ def run_mt_state(chat, root, config, probes, args, envs, index, rng, out):
     except TeacherUnavailable:
         raise
     except Exception as error:
+        traceback.print_exc()
         bp, reason = None, f"crash {type(error).__name__}: {error}"
     if bp is None:
         if reason != "transform":
@@ -378,19 +374,26 @@ def drive_quota(chat, root, config, probes, congs, options, env_id, out):
         target = int(options.target)
     quota = quota_module.Quota(out.folder, target, set(shares), {**settings, "shares": shares})
 
-    def worker():
-        while (pick := quota.next()) is not None:
-            kind, index = pick
-            accepted = False
-            try:
-                item = (family, kind if family in ("single_turn", "abstention") else None, [env_id], index)
-                accepted = bool(run_item(chat, root, config, probes, congs, forced.get(kind, options), item, out))
-            finally:
-                quota.report(kind, accepted)
+    def attempt(pick, slot):
+        kind, index = pick
+        accepted = False
+        try:
+            item = (family, kind if family in ("single_turn", "abstention") else None, [env_id], index, slot)
+            accepted = bool(run_item(chat, root, config, probes, congs, forced.get(kind, options), item, out))
+        finally:
+            quota.report(kind, accepted)
 
+    round_size = options.workers * config["generation"]["novelty"]["round_per_worker"]
     with ThreadPoolExecutor(max_workers=options.workers) as pool:
-        for future in [pool.submit(worker) for _ in range(options.workers)]:
-            future.result()
+        while True:                       # a round never has more attempts than accepted episodes still missing, so the target is never overshot
+            picks = []
+            while len(picks) < min(round_size, quota.remaining()) and (pick := quota.next()) is not None:
+                picks.append(pick)
+            if not picks:
+                break
+            for future in [pool.submit(attempt, pick, slot) for slot, pick in enumerate(picks)]:
+                future.result()
+            out.ledger.merge()
     summary_path.write_text(json.dumps(quota.summary(), indent=1))
     print(env_id, json.dumps(quota.summary()), flush=True)
 
@@ -447,7 +450,7 @@ def main(argv=None):
     if options.family == "web_search":
         groups = [["a005_tavily"]]
     kinds = [options.kind] if options.kind else (list(families.SINGLE_KINDS) if options.family == "single_turn" else list(families.ABSTENTION_KINDS) if options.family == "abstention" else [None])
-    items = [(options.family, kinds[i % len(kinds)], envs, i) for envs in groups for i in range(options.count)]
+    items = [(options.family, kinds[i % len(kinds)], envs, i, i) for envs in groups for i in range(options.count)]
     started = time.time()
 
     def guarded(item):
@@ -459,6 +462,7 @@ def main(argv=None):
 
     with ThreadPoolExecutor(max_workers=options.workers) as pool:
         list(pool.map(guarded, items))
+    out.ledger.merge()
     summary = {"seconds": round(time.time() - started, 1), "teacher": chat.model, "calls": chat.calls, "prompt_tokens": chat.prompt_tokens, "completion_tokens": chat.completion_tokens,
                "stats": dict(sorted(out.stats.items())), "method_version": config["method_version"]}
     label = "-".join(filter(None, [options.family, options.kind, "+".join("+".join(g) for g in groups)]))[:80]
