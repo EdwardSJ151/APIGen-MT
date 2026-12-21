@@ -27,11 +27,11 @@ FAMILIES = ("mt_state", "single_turn", "abstention", "web_search", "memory", "po
 DATE_LIKE = re.compile(r"^\d{4}-\d{2}-\d{2}([T ].*)?$|^\d{1,2}:\d{2}")
 ID_LIKE = re.compile(r"^(?=.*\d)[A-Za-z0-9][A-Za-z0-9_\-:.]{5,}$")
 MENU_MIX = (("base", 0.60), ("distractors", 0.25), ("subset", 0.15))
-RESTORE_NOTICES = (
-    "Some more tools have been added to your toolset. Please go ahead with the request you could not do before.",
-    "I have given you access to additional tools now. Try the earlier request again.",
-    "More functions are available to you now. Please carry on with what I asked for earlier.",
-    "Your toolset has been updated with more functions. Please do the previous task now.",
+RESTORE_NOTICES = (      # each says the tools are new: "more tools were added" alone let the teacher claim it had overlooked a tool that was never shown
+    "I've just added a few tools that weren't available before. Please go ahead with what I asked earlier.",
+    "You now have some tools you didn't have earlier. Try the earlier request again.",
+    "I've switched on extra functions just now. Please carry on with the earlier task.",
+    "Your toolset was missing a few functions before; they're added now. Please do the previous task.",
 )
 
 _SPECS = {}

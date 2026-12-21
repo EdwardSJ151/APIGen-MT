@@ -9,6 +9,7 @@ import copy
 import hashlib
 import importlib
 import json
+import os
 import re
 import sys
 import threading
@@ -171,7 +172,8 @@ def load_env(root, env_id, fixture="normal", seed=0):
             try:
                 _FIXTURES[(env_id, fixture)] = module.load_fixture(f"{fixture}.json")
             except Exception as error:
-                if fixture == "normal" or not (isinstance(error, FileNotFoundError) or "unknown variant" in str(error)):
+                no_world = (isinstance(error, FileNotFoundError) and os.path.basename(str(error.filename)) == f"{fixture}.json") or "unknown variant" in str(error)
+                if fixture == "normal" or not no_world:      # a file the fixture itself needs (bunq's key) is a real failure, not a missing world
                     raise
                 _FIXTURES[(env_id, fixture)] = None
         data = _FIXTURES[(env_id, fixture)]
