@@ -11178,7 +11178,7 @@
     ]
    ],
    "args": {
-    "id": "oce_0000SfIoML8O8Ki0TzUHo0"
+    "id": "oce_0000T3ZdiP3OHG5bX0wwmT"
    },
    "why": "an order change needs a changeable order: book a Duffel Airways (ZZ) offer on the LTN to STN route, then request the change with slices.remove and slices.add"
   },
@@ -11268,11 +11268,11 @@
     ]
    ],
    "args": {
-    "id": "oce_0000SfIoML8O8Ki0TzUHo0",
+    "id": "oce_0000T3ZdiP3OHG5bX0wwmT",
     "body": {
      "data": {
       "payment": {
-       "amount": "100.00",
+       "amount": "125.00",
        "currency": "USD",
        "type": "balance"
       }
@@ -81048,6 +81048,35 @@
     "startDate": "2026-01-01"
    },
    "why": "get_workflows_usages: `metrics` takes plain text (taskCount); the earlier recipe passed the id of a chargemetricsdatachargemetric"
+  },
+  "post_transaction_invoice_payment": {
+   "recipe": [
+    [
+     "post_payment_methods",
+     {
+      "type": "CreditCard",
+      "accountKey": "2c92c0f8000000000000000000100001",
+      "cardType": "Visa",
+      "cardNumber": "4111111111111111",
+      "expirationMonth": 10,
+      "expirationYear": 2029,
+      "securityCode": "123",
+      "cardHolderInfo": {
+       "cardHolderName": "Ana Ruiz",
+       "addressLine1": "12 Market St",
+       "city": "Austin",
+       "state": "TX",
+       "zipCode": "78701",
+       "country": "USA"
+      },
+      "makeDefault": true
+     }
+    ]
+   ],
+   "args": {
+    "accountKey": "2c92c0f8000000000000000000100001"
+   },
+   "why": "collecting payment needs a default payment method on the account: add a card with makeDefault first"
   }
  },
  "e039_rebilly_current": {
@@ -101205,6 +101234,117 @@
     ]
    },
    "why": "gateway_tools_list_search: `use_case` takes plain text (customer-support); the earlier recipe passed the id of a genaievaluationtestcase"
+  },
+  "genai_create_evaluation_dataset": {
+   "recipe": [],
+   "args": {
+    "name": "support-replies-v1"
+   },
+   "why": "name is required (the fixed spec's rule; an empty call is refused with 'name is required')"
+  },
+  "provider_credentials_create": {
+   "recipe": [],
+   "args": {
+    "provider": "github",
+    "kind": "PROVIDER_CREDENTIAL_KIND_API_KEY",
+    "display_name": "Release bot key",
+    "api_key": "ghp_release_bot_example"
+   },
+   "why": "provider, kind and display_name are required; an API-key credential carries api_key (provider from tools_list_providers)"
+  },
+  "inference_create_systemone": {
+   "recipe": [],
+   "args": {
+    "model": "typesafe-jev-1.13.0",
+    "state": "DOWN",
+    "questions": {
+     "is_down": {
+      "type": "choice",
+      "instructions": "Is the service reported as down?",
+      "criteria": {
+       "yes": "The service is down",
+       "no": "The service is up"
+      }
+     }
+    }
+   },
+   "why": "System One accepts only its own model (typesafe-jev-1.13.0) and each question needs a type and instructions"
+  },
+  "mcp_servers_update_tools": {
+   "recipe": [],
+   "args": {
+    "server_ref": "mcp-00",
+    "enabledToolSlugs": [
+     "mcp-00_fetch"
+    ]
+   },
+   "why": "slugs are <server_ref>_<name>, as mcp_servers_list_tools lists them"
+  },
+  "genai_patch_cancel_simulation_run": {
+   "recipe": [
+    [
+     "genai_create_simulation_run",
+     {
+      "scenario_set_uuid": "270c42a3-dc00-4f16-8377-1660e4d003ce",
+      "name": "refund-flow-check"
+     }
+    ]
+   ],
+   "args": {
+    "run_uuid": "5097fae3-8497-4e7b-8a94-9e913042d2c1"
+   },
+   "why": "only a run that has not finished can be cancelled: start one on a ready scenario set, then cancel it"
+  },
+  "inference_get_video_content": {
+   "recipe": [
+    [
+     "inference_create_video",
+     {
+      "model": "00000000-0000-4000-8000-000000000001",
+      "prompt": "A slow pan across a harbour at dawn"
+     }
+    ],
+    [
+     "inference_get_video",
+     {
+      "video_id": "videos-283cd004625"
+     }
+    ],
+    [
+     "inference_get_video",
+     {
+      "video_id": "videos-283cd004625"
+     }
+    ],
+    [
+     "inference_get_video",
+     {
+      "video_id": "videos-283cd004625"
+     }
+    ],
+    [
+     "inference_get_video",
+     {
+      "video_id": "videos-283cd004625"
+     }
+    ],
+    [
+     "inference_get_video",
+     {
+      "video_id": "videos-283cd004625"
+     }
+    ],
+    [
+     "inference_get_video",
+     {
+      "video_id": "videos-283cd004625"
+     }
+    ]
+   ],
+   "args": {
+    "video_id": "videos-283cd004625"
+   },
+   "why": "the MP4 exists once the job has completed (60 s); poll the job until its status is completed, then fetch the content"
   }
  },
  "e017_near_country_cities_listings": {
