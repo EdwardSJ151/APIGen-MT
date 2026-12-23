@@ -1,4 +1,5 @@
 """The house-cleaning generation pieces: the coverage rules, the focus check, the no-snippet view and the web-search question checks."""
+import json
 import random
 import sys
 from pathlib import Path
@@ -72,3 +73,19 @@ def test_web_question_must_not_name_pages_by_label():
     pages = [{"title": t, "text": text} for t, text in (("Alpha", "alpha links beta"), ("Beta", "beta links gamma"), ("Gamma", "gamma city has 41,000 people"))]
     assert web.check("Which population does the place that Page B describes have?", "41,000", pages) == "the question names a page by its label"
     assert web.check("Which population does the town mentioned in the alpha guide have?", "41,000", pages) is None
+
+
+def test_shared_numbers_and_times_do_not_count_as_repeated_anchors():
+    from v1_memory import distinctive
+    kept = distinctive({"three", "07 45 am", "250 mg", "12", "bellamy road", "dexcom", "kv 58210", "qr 7381", "912 446 807", "hector"})
+    assert kept == {"bellamy road", "dexcom", "kv 58210", "qr 7381", "912 446 807", "hector"}
+
+
+def test_chain_questions_with_a_shortcut_or_vague_link_are_rejected():
+    from v1_web import shortcut
+    def judge(shortcut_, vague):
+        return lambda messages, **_: {"content": json.dumps({"shortcut": shortcut_, "vague_link": vague, "why": ""})}
+    assert shortcut(judge(False, False), "q") is None
+    assert shortcut(judge(True, False), "q") == "a later step is found without the chain"
+    assert shortcut(judge(False, True), "q") == "a step is tied by a vague link"
+    assert shortcut(lambda messages, **_: {"content": "no json"}, "q") == "chain check not valid"

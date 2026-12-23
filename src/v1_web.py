@@ -85,14 +85,14 @@ class Corpus:
         return norm_text(re.split(r"\s[-|–:]\s", page["title"])[0])
 
     def chain(self, rng, hops=2, avoid=()):
-        """A chain of linked pages; its first page is never one of `avoid` (the start pages of earlier questions)."""
+        """A chain of linked pages; neither its first nor its last page is one of `avoid` (the start and answer pages of earlier questions)."""
         graph = self.links()
         starts = sorted(set(graph) - set(avoid))
         for _ in range(200):
             a = rng.choice(starts)
             path = [a]
             for _ in range(hops):
-                options = [t for t in graph.get(path[-1], []) if t not in path and t in graph or (len(path) == hops and t not in path)]
+                options = [t for t in graph.get(path[-1], []) if t not in path and t in graph or (len(path) == hops and t not in path and t not in avoid)]
                 if not options:
                     break
                 path.append(rng.choice(options))
@@ -118,6 +118,8 @@ The pages above are linked in order: each one links to the next. Write one hard 
 - Then ONE nested question that starts from something [A] is about (name that) and reaches a fact in [{final}] only through every page in between: each step is described by what the previous page says about it ("the city where the studio that made X is based", "the river that flows through the capital of ...").
 - The answer is a short exact string (a name, a year, a number, a place) that appears word for word in [{final}] and nowhere in the question.
 - Never name the subject of any page after [A]; describe it through the page before it.
+- Every link is a concrete fact the earlier page states ("the city where it was founded"), never a vague tie ("has connections to", "is related to").
+- Do not add facts that pick out a later subject on their own (its location, size, a famous feature): someone who skips the earlier steps must not be able to find it.
 - If a page states something that changes over time, pin it the way the page does ("according to <the source it cites>", "as of <year>").
 - No mention of pages, labels, links, documents or sources by letter; it reads as a question a person would ask.
 - "aliases": other ways of writing the same answer (a shorter form, a full name), only ones a reader would accept.
@@ -149,6 +151,27 @@ def check(question, answer, pages):
     return None
 
 
+def shortcut(chat, question, text_options=None):
+    """A reason to reject a chain question whose later subject is found without the earlier steps, or whose steps are tied by a vague link."""
+    reply = chat([{"role": "user", "content": f"""A chain question must be solved step by step: each step names its subject only through the step before.
+
+Question: {question}
+
+Check two things.
+1. shortcut: does the question describe any later subject (not the first one) with facts that identify it on their own, so a reader could find it without solving the earlier steps?
+2. vague_link: is any step tied to the previous one only by a vague relation ("has connections to", "is related to", "is associated with") instead of a concrete fact?
+Reply as JSON: {{"shortcut": true or false, "vague_link": true or false, "why": "one line"}}"""}], **(text_options or {}))
+    try:
+        data = parse_json(reply.get("content"))
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return "chain check not valid"
+    if data.get("shortcut") is True:
+        return "a later step is found without the chain"
+    if data.get("vague_link") is True:
+        return "a step is tied by a vague link"
+    return None
+
+
 def construct_web(chat, root, config, corpus, rng, seed, text_options=None, tries=3, scope=None):
     """Returns (blueprint, None) or (None, reason)."""
     hops = 3
@@ -163,7 +186,7 @@ def construct_web(chat, root, config, corpus, rng, seed, text_options=None, trie
     if pages is None:
         return None, "no chain"
     if scope:
-        scope.note(items={pages[0]["id"]})
+        scope.note(items={pages[0]["id"], pages[-1]["id"]})
     who = persona(rng)
     last = "no question"
     for _ in range(tries):
@@ -179,6 +202,8 @@ def construct_web(chat, root, config, corpus, rng, seed, text_options=None, trie
             closed = chat([{"role": "user", "content": question + "\nAnswer in one short line from what you know; do not search."}], **(text_options or {}))
             if norm_text(answer) in norm_text(closed.get("content") or ""):
                 problem = "answerable without searching"
+        if not problem:
+            problem = shortcut(chat, question, text_options)
         if problem:
             last = problem
             continue

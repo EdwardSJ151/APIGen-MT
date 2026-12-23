@@ -94,6 +94,18 @@ def norm(text):
     return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", folded)).strip()
 
 
+GENERIC = frozenset("one two three four five six seven eight nine ten eleven twelve half once twice am pm mg ml mm cm kg km g l".split())
+
+
+def distinctive(anchors):
+    """The anchors that identify a sheet: names, places, codes and long numbers, not the small numbers, number words, times or doses any sheet may share."""
+    def identifies(anchor):
+        words = anchor.split()
+        letters = [w for w in words if not w.isdigit() and w not in GENERIC]
+        return any(len(w) > 2 for w in letters) or (letters and any(c.isdigit() for c in anchor)) or sum(c.isdigit() for c in anchor) >= 5
+    return {a for a in anchors if identifies(a)}
+
+
 def ask_json(chat, messages, options, key, tries=3, check=None):
     extra = ""
     for _ in range(tries):
@@ -139,6 +151,7 @@ def construct_memory(chat, root, config, probes, congs, env_id, rng, seed, text_
         return None, f"sheet: {problem}"
     anchors = {norm(f["anchor"]) for f in facts}
     if scope:
+        anchors = distinctive(anchors)
         if len(anchors & scope.covered()) >= overlap:
             return None, "sheet repeats the anchors of earlier ones"
         scope.note(items=anchors)
@@ -263,6 +276,7 @@ def construct_scenario(chat, root, config, probes, congs, env_id, rng, seed, tex
         return None, "sheet_failed"
     anchors = {norm(f["anchor"]) for f in sheet}
     if scope:
+        anchors = distinctive(anchors)
         if len(anchors & scope.covered()) >= overlap:
             return None, "sheet repeats the anchors of earlier ones"
         scope.note(items=anchors)
