@@ -465,6 +465,18 @@ def drop_unstated(bp, menu):
     return dropped
 
 
+def focus_rule(focus):
+    tools = [t for ts in (focus or {}).values() for t in ts]
+    return [f"- The task must call {' or '.join(tools)}, and that call must succeed (no expect_error on it)."] if tools else []
+
+
+def focus_problem(bp, focus):
+    tools = {t for ts in (focus or {}).values() for t in ts}
+    if not tools or any(c["tool"] in tools and not c.get("expect_error") for t in bp["turns"] for c in t["expected_calls"]):
+        return None
+    return f"The plan never calls {' or '.join(sorted(tools))} with a successful result; the task must use one of them."
+
+
 def avoid_rule(goals):
     """The goals of tasks already written for the same cluster, so the next plan is a different one (fewer repeats, fewer wasted rollouts)."""
     return ["- Tasks already planned on this product (plan a different one: other tools, other objects, another kind of request):\n" + "\n".join(f"  * {g}" for g in goals)] if goals else []
@@ -480,12 +492,13 @@ def large_rules(axes, probes, envs, config):
 
 
 def construct_mt(chat, root, config, probes, conglomerates, siblings, rng, seed, fixture="normal", plan_options=None, text_options=None,
-                 axes=None, graphs=None, graph_info=True, scope=None, similar_limit=1.0):
+                 axes=None, graphs=None, graph_info=True, scope=None, similar_limit=1.0, focus=None):
     """One MT-state blueprint over one conglomerate (or two, for a combo). `siblings`: env_id -> all conglomerates of that env. `fixture` is one
     world name for every env, or a dict env_id -> world name.
     `axes`: the drawn values (v1_axes.draw); without them the depth, menu and style are drawn here as before.
     `graph_info`: the plan is built around the verified skeleton of the d4 graph (`graphs`: env_id -> graph) with its setup calls and examples;
     without it the teacher gets a few anchor tools and the menu and has to find out for itself what must exist first.
+    `focus`: env_id -> tools the plan must call with a successful result (tool-coverage runs); they join the path and the menu.
     Returns (blueprint, None) or (None, reason)."""
     plan_options, text_options = plan_options or {}, text_options or {}
     method_version = config["method_version"]
@@ -509,7 +522,13 @@ def construct_mt(chat, root, config, probes, conglomerates, siblings, rng, seed,
                 path = with_setup(suggest_path(rng, probe, members, wanted, large, scope), probe)
         else:
             path = anchors(rng, probe, members, wanted, large, scope)
+        wanted_tools = [t for t in (focus or {}).get(env_id, []) if t in probe["tools"]]
+        if wanted_tools and not set(wanted_tools) & set(path):
+            path = with_setup([*path, *wanted_tools], probe) if graph_info else [*path, *wanted_tools]
         names = choose_menu(rng, conglomerate, policy_name, path, others, config["conglomerates"]["menu_cap"] // len(conglomerates))
+        if not graph_info:   # the tool that opens a context the path's tools need (create_session for a sessionId), found by its name: no graph information
+            openers = [f"create_{k}" for n in path for p in probe["tools"][n]["required"] for k in stems(p, probe["tools"][n]["path"])[:1]]
+            names = [*names, *[o for o in dict.fromkeys(openers) if o in probe["tools"] and probe["tools"][o]["reachable"] and o not in names]]
         parts.append((env_id, names, path))
         targets.append(wanted)
         envs.append({"env_id": env_id, "fixture": fx, "seed": 0, "conglomerate_id": conglomerate["id"]})
@@ -536,7 +555,7 @@ def construct_mt(chat, root, config, probes, conglomerates, siblings, rng, seed,
                              for env_id, _, path in parts)
     target = sum(targets)
     messages = plan_prompt(menu, path_specs, examples, entities, cases, rules, who, target, two_products=len(parts) > 1, docs_text=docs_text,
-                           spines=spines, graph_info=graph_info, extra_rules=[*([FAILURE_RULE] if axes.get("failure") else []), *large_rules(axes, probes, envs, config), *([f"- {WITHHELD_RULE}"] if axes.get("withheld") else []), *([f"- {MISSING_TOOL_RULE}"] if axes.get("tool_unavailable") else []), *avoid_rule(scope.goals() if scope else [])])
+                           spines=spines, graph_info=graph_info, extra_rules=[*([FAILURE_RULE] if axes.get("failure") else []), *large_rules(axes, probes, envs, config), *([f"- {WITHHELD_RULE}"] if axes.get("withheld") else []), *([f"- {MISSING_TOOL_RULE}"] if axes.get("tool_unavailable") else []), *focus_rule(focus), *avoid_rule(scope.goals() if scope else [])])
     provenance = {"seed": seed, "plan_prompt": prompt_hash(messages[0], messages[1]["content"][:200]), "repair_rounds": 0, "axes": axes, "graph_info": graph_info}
     family = "mt_state"
     required = required_params(root, {"envs": envs}) if axes.get("withheld") else None
@@ -552,7 +571,7 @@ def construct_mt(chat, root, config, probes, conglomerates, siblings, rng, seed,
             bp, error = reference_run(root, bp, mode="touched" if any(probes[e["env_id"]]["drift"]["drifting"] for e in envs) else "full",
                                       volatile={e["env_id"]: set(probes[e["env_id"]]["drift"].get("volatile_kinds", [])) for e in envs})
             error = (error or depth_problem(bp, target) or filler_problem(bp) or size_problem(bp, config["generation"]["max_result_chars"])
-                     or (withheld_problem(bp, required) if axes.get("withheld") else None) or (missing_tool_problem(bp) if axes.get("tool_unavailable") else None))
+                     or (withheld_problem(bp, required) if axes.get("withheld") else None) or (missing_tool_problem(bp) if axes.get("tool_unavailable") else None) or focus_problem(bp, focus))
             if not error and axes.get("large_results"):
                 total = result_chars_total(bp)
                 if total < config["generation"]["long_context_min_chars"]:

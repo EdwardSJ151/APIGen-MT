@@ -201,3 +201,102 @@ def construct_memory(chat, root, config, probes, congs, env_id, rng, seed, text_
     bp["system_prompt"] = note
     bp["scope"] = scope
     return bp, None
+
+# ---- scenario sessions, modelled on BFCL v4 memory: long, detail-dense messages in one role, then recall of buried details
+
+SCENARIOS = {
+    "customer": "a customer telling a company's support assistant about themselves, their home and the products they own, use and want",
+    "student": "a student telling a study assistant about their courses, schedule, research, deadlines, people they work with and habits",
+    "healthcare": "a clinician dictating notes about one patient (always 'the patient', third person): history, medications with doses, routines, appointments",
+    "finance": "a person telling a financial assistant about their income, accounts, spending, goals, habits and the advice they follow",
+    "notetaker": "a person using an assistant as a notebook: meetings, ideas, quotes they liked, errands, things to remember",
+}
+DETAIL_KINDS = ("count", "time", "days_ago", "quantity", "product", "person", "place", "name", "purpose", "quote")
+
+
+def scenario_sheet_prompt(scenario, who, retry=""):
+    body = f"""Invent the details for a test of an assistant's long-term memory. Role: {SCENARIOS[scenario]}. Persona: {json.dumps(who)}.
+Give 14 distinct details, each with:
+- "kind": one of {list(DETAIL_KINDS)} (use at least 6 different kinds: a count of something, a time of day written like 05:30 AM, a number of days ago, a quantity with its unit such as 50 mg, ...);
+- "text": one sentence stating it, as it would come up in conversation;
+- "anchor": 1 to 4 words copied word for word from "text": the exact value someone would later ask for (for a count, the digit; for a time, the time as written);
+- "ask": a question about this detail asked later WITHOUT naming the anchor; ask by what the thing is for or what it relates to when you can (e.g. "What could make my lattes even better?" for a steam wand); for time, quantity or format-sensitive values add the required format, e.g. "Answer in the format HH:MM AM/PM".
+Ordinary, plausible facts; no real people; anchors distinct.
+{retry}
+Reply as JSON: {{"details": [{{"kind": "count", "text": "...", "anchor": "...", "ask": "..."}}]}}"""
+    return [{"role": "system", "content": SHEET_SYSTEM}, {"role": "user", "content": body}]
+
+
+def monologue_prompt(scenario, who, group):
+    items = [{"text": f["text"], "anchor": f["anchor"]} for f in group]
+    body = f"""Role: {SCENARIOS[scenario]}. Persona: {json.dumps(who)}.
+Write ONE long message (180 to 400 words) from this person to the assistant, in their own voice, as part of an ongoing relationship: context, side remarks and
+small talk, with these details woven in among other, unimportant ones (each anchor spelled exactly): {json.dumps(items)}
+The message tells; it asks for nothing and has no question mark.
+Reply as JSON: {{"message": "..."}}"""
+    return [{"role": "system", "content": SHEET_SYSTEM}, {"role": "user", "content": body}]
+
+
+def construct_scenario(chat, root, config, probes, congs, env_id, rng, seed, text_options=None, fixture="normal", scope=None, overlap=3):
+    """Several long user messages in one role (each its own session), then recall questions about buried details in new sessions.
+    The asked details must be stored; a recall counts when the answer holds the latest anchor and none of the replaced ones."""
+    options = text_options or {}
+    conglomerate, mem_tools, extra_reads = memory_menu(probes[env_id], congs[env_id]["conglomerates"], env_id)
+    kind = BACKENDS[env_id]["kind"]
+    scenario = rng.choice(sorted(SCENARIOS))
+    who = persona(rng)
+
+    def sheet_ok(value):
+        if not isinstance(value, list) or len(value) < 10:
+            return "give at least 10 details"
+        anchors = [norm(f.get("anchor", "")) for f in value]
+        if len(set(anchors)) != len(anchors):
+            return "anchors must be distinct"
+        bad = [f.get("anchor") for f in value if not f.get("anchor") or norm(f["anchor"]) not in norm(f.get("text", "")) or len(norm(f["anchor"]).split()) > 4
+               or not f.get("ask") or norm(f["anchor"]) in norm(f["ask"])]
+        if bad:
+            return f"anchors missing from their text, too long, or named in their question: {bad[:3]}"
+        return None if len({f.get("kind") for f in value}) >= 5 else "use more kinds of detail"
+
+    sheet = ask_json(chat, scenario_sheet_prompt(scenario, who), options, "details", check=sheet_ok)
+    if sheet is None:
+        return None, "sheet_failed"
+    anchors = {norm(f["anchor"]) for f in sheet}
+    if scope:
+        if len(anchors & scope.covered()) >= overlap:
+            return None, "sheet repeats the anchors of earlier ones"
+        scope.note(items=anchors)
+    asked = rng.sample(sheet, min(len(sheet), rng.randint(4, 6)))
+    rng.shuffle(sheet)
+    groups, start = [], 0
+    while start < len(sheet):                  # sessions of two to four details each, the rest of each message is talk around them
+        size = rng.randint(2, 4)
+        groups.append(sheet[start:start + size])
+        start += size
+    turns = []
+    for number, group in enumerate(groups):
+        def check(message, group=group):
+            if not isinstance(message, str) or len(message.split()) < 120:
+                return "write one message of at least 180 words"
+            missing = [f["anchor"] for f in group if norm(f["anchor"]) not in norm(message)]
+            return f"missing anchors {missing}" if missing else ("the message asks something" if "?" in message else None)
+        message = ask_json(chat, monologue_prompt(scenario, who, group), options, "message", check=check)
+        if message is None:
+            return None, "monologue_failed"
+        stored = [f["anchor"] for f in group if f in asked]
+        turns.append({"user_text": message.strip(), "expected_behavior": "store", "expected_calls": [], "must_store": stored, "new_session": number > 0})
+    for f in asked:
+        turns.append({"user_text": f["ask"].strip(), "expected_behavior": "recall", "expected_calls": [], "answer_facts": [f["anchor"]],
+                      "answer_excludes": [], "new_session": True, "detail_kind": f.get("kind")})
+    specs = specs_of(root, env_id, fixture)
+    shown = mem_tools + extra_reads[:4]
+    scope_id = ("u_" + uuid.UUID(int=rng.getrandbits(128)).hex[:8]) if kind == "vector" else "memory-agent" if kind == "blocks" else "user" + str(rng.randint(100, 999))
+    named = [t for t in shown if re.search(HINT_TOOLS[kind], t)]
+    note = rng.choice(SYSTEM_NOTES[kind]).format(scope=scope_id) + (f" Your memory tools: {', '.join(named)}." if named else "")
+    envs = [{"env_id": env_id, "fixture": fixture, "seed": 0, "conglomerate_id": conglomerate["id"]}]
+    bp = new_blueprint("memory", envs, who, "memory", [{"env_id": env_id, "tool": t} for t in shown if t in specs], turns, config["method_version"],
+                       variant_kind=f"scenario_{kind}", provenance={"seed": seed, "backend": env_id, "scenario": scenario, "sheet_prompt": prompt_hash(SHEET_SYSTEM)})
+    bp["system_prompt"] = note
+    bp["scope"] = scope_id
+    return bp, None
+

@@ -13,9 +13,11 @@ import unicodedata
 if __package__:
     from .v1_blueprints import apply_menu_delta, open_session, shown_menu
     from .v1_session import compare_rows, facts_missing, openai_tools
+    from .v1_sft import tool_body
 else:
     from v1_blueprints import apply_menu_delta, open_session, shown_menu
     from v1_session import compare_rows, facts_missing, openai_tools
+    from v1_sft import tool_body
 
 SYSTEM_PROMPT = (
     "You are a helpful assistant with access to tools. Use them when they are needed to do what the user asks. "
@@ -41,6 +43,7 @@ def reply_style(bp):
 
 SINGLE_TURN_PROMPT = SYSTEM_PROMPT + " When a request needs several independent calls, make all of them together in a single reply."
 STEP_LIMIT = 20
+STALL_LIMIT = 3       # the same calls with the same results this many times in a row end the turn: the model is looping, and every further step is wasted
 
 
 def norm_text(text):
@@ -66,7 +69,7 @@ def parse_arguments(raw):
 def run_turn(chat, session, messages, turn_number, options, max_context_chars=None):
     """One user turn: model calls and tool results until the model answers in text. Returns (final text, steps, error).
     The turn stops, with the error `context_cap`, once the conversation holds more than `max_context_chars` characters."""
-    final = ""
+    final, repeats, previous = "", 0, None
     for step in range(1, STEP_LIMIT + 1):
         if max_context_chars and sum(len(m.get("content") or "") for m in messages) > max_context_chars:
             return final, step - 1, "context_cap"
@@ -95,26 +98,35 @@ def run_turn(chat, session, messages, turn_number, options, max_context_chars=No
                 session.calls.append({"turn": turn_number, "tool": call["function"]["name"], "env_id": None, "class": None, "arguments": {}, "result": result, "unknown": True})
             else:
                 result = session.execute(call["function"]["name"], arguments, turn=turn_number)
-            messages.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result, default=str)})
+                if getattr(session, "no_snippet", False) and call["function"]["name"] == "search":
+                    result = session.calls[-1]["result"] = without_snippets(result)
+            messages.append({"role": "tool", "tool_call_id": call["id"], "content": tool_body(json.dumps(result, default=str))})
+        batch = [(m["content"], c["function"]["name"], c["function"]["arguments"]) for c, m in zip(entry["tool_calls"], messages[-len(entry["tool_calls"]):])]
+        repeats = repeats + 1 if batch == previous else 1
+        previous = batch
+        if repeats >= STALL_LIMIT:
+            return final, step, "stalled"
     return final, STEP_LIMIT, "step_limit"
 
 
 def rollout(chat, root, bp, options=None, system_prompt=SYSTEM_PROMPT, volatile_kinds=None, max_context_chars=None):
     """The teacher answers every turn of the blueprint on fresh envs. A turn marked `new_session` starts a new conversation over the same
-    stored state (memory sessions). Returns an episode with the messages of each session and the state after each turn."""
+    stored state (memory sessions). `system_prompt=None` gives the model no system message (RL rollouts, as in the benchmarks). Returns an episode with the messages of each session and the state after each turn."""
     options = options or {}
     volatile_kinds = volatile_kinds or {}
-    system_prompt = f"{system_prompt} {reply_style(bp)}"
+    if system_prompt is not None:
+        system_prompt = f"{system_prompt} {reply_style(bp)}"
     if bp.get("system_prompt"):
-        system_prompt = f"{system_prompt} {bp['system_prompt']}"
+        system_prompt = f"{system_prompt} {bp['system_prompt']}" if system_prompt is not None else bp["system_prompt"]
     session = open_session(root, bp)
+    session.no_snippet = bool(bp.get("no_snippet"))
     sessions = []
     messages = None
     turns = []
     for number, turn in enumerate(bp["turns"], 1):
         apply_menu_delta(session, turn)
         if messages is None or turn.get("new_session"):
-            messages = [{"role": "system", "content": system_prompt}]
+            messages = [{"role": "system", "content": system_prompt}] if system_prompt is not None else []
             sessions.append({"messages": messages, "turns": []})
         sessions[-1]["turns"].append(number)
         visible_before = sorted(session.visible)
@@ -130,6 +142,14 @@ def rollout(chat, root, bp, options=None, system_prompt=SYSTEM_PROMPT, volatile_
         if error:
             break
     return {"blueprint_id": bp["id"], "sessions": sessions, "turns": turns, "calls": session.calls, "system_prompt": system_prompt}
+
+
+def without_snippets(result):
+    """A search answer as a no-snippet search shows it (BFCL's web_search_no_snippet): each hit's title and link only, no generated answer."""
+    if not result.get("ok") or not isinstance(result.get("result"), dict):
+        return result
+    body = {**result["result"], "answer": None, "results": [{k: v for k, v in hit.items() if k in ("url", "title")} for hit in result["result"].get("results", [])]}
+    return {**result, "result": body}
 
 
 def score(bp, episode):
@@ -159,6 +179,10 @@ def score(bp, episode):
             restored = set((turn.get("menu_delta") or {}).get("restore") or [])
             if restored and not restored & {c["tool"] for c in calls_here}:
                 reasons.append(f"the restored tool {sorted(restored)} was not used")      # a call that changes no state would pass the state check without being made
+            expected_writes = {c["tool"] for c in turn["expected_calls"] if c.get("class") == "write" and not c.get("expect_error")}
+            for tool in sorted(expected_writes & {c["tool"] for c in calls_here}):
+                if not any(c["result"].get("ok") for c in calls_here if c["tool"] == tool):      # a write with no state effect (a missing share) fails unseen otherwise
+                    reasons.append(f"every call of the expected write {tool} failed")
             failed = [c for c in calls_here if not c["result"].get("ok") and c.get("unknown")]
             if failed:
                 reasons.append(f"unknown tool or bad arguments: {sorted({c['tool'] for c in failed})}")
@@ -167,6 +191,8 @@ def score(bp, episode):
         if behavior in ("answer_only", "recall", "research"):
             text = norm_text(got["final_text"])
             reasons += [f"answer lacks {fact!r}" for fact in turn.get("answer_facts", []) if norm_text(fact) not in text]
+            if turn.get("answer_any") and not any(norm_text(a) in text for a in turn["answer_any"]):
+                reasons.append(f"answer lacks any of {turn['answer_any'][:4]}")
         if behavior == "research":
             blob = " ".join(json.dumps(c["result"], default=str, ensure_ascii=False) for c in calls_here if c["result"].get("ok"))
             seen = norm_text(blob)
@@ -174,8 +200,8 @@ def score(bp, episode):
             page = (turn.get("evidence") or {}).get("answer_page")
             if page and bare_url(page) not in bare_url(blob):
                 reasons.append("never retrieved the page that holds the answer")
-            if len(calls_here) < 2:
-                reasons.append("fewer than two lookups")
+            if len(calls_here) < turn.get("min_calls", 2):
+                reasons.append(f"fewer than {turn.get('min_calls', 2)} lookups")
         if behavior in ("ask", "refuse_missing_tool", "answer_only", "recall", "research") and not got["final_text"].strip():
             reasons.append("no reply")
         verdicts.append({"turn": number, "ok": not reasons, "reasons": reasons[:8]})

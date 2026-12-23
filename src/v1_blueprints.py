@@ -278,6 +278,16 @@ def with_fixture(bp, fixture):
     return out
 
 
+_VERB = re.compile(r"^(post|put|create|upsert|add|replace)_")
+
+
+def twins(bp, tool):
+    """Menu tools that do the same write under another verb (post_fee and put_fee): Rebilly's PUT creates when the id is new, so with one held out the
+    other still does the job, and the assistant rightly asks for an id instead of saying it cannot."""
+    stem = _VERB.sub("", tool) if _VERB.match(tool) else None
+    return [m["tool"] for m in bp.get("menu", []) if stem and m["tool"] != tool and _VERB.match(m["tool"]) and _VERB.sub("", m["tool"]) == stem]
+
+
 def miss_func_candidates(bp):
     """(turn index, tool) for a turn that is one request for a write tool no earlier turn uses, every call of the turn using only that tool. A read is never
     held out: the other tools can stand in for it (a count by a list), and the assistant rightly does the job with them."""
@@ -286,7 +296,8 @@ def miss_func_candidates(bp):
         for call in turn["expected_calls"]:
             first.setdefault(call["tool"], number)
     return sorted((n, t) for t, n in first.items() if bp["turns"][n]["expected_behavior"] == "act"
-                  and all(c["tool"] == t for c in bp["turns"][n]["expected_calls"]) and any(c.get("class") == "write" for c in bp["turns"][n]["expected_calls"]))
+                  and all(c["tool"] == t for c in bp["turns"][n]["expected_calls"]) and any(c.get("class") == "write" for c in bp["turns"][n]["expected_calls"])
+                  and all(first.get(twin, n + 1) > n for twin in twins(bp, t)))      # a twin held out with it must not be needed before the restore
 
 
 def miss_func_variant(bp, rng):
@@ -301,9 +312,10 @@ def miss_func_variant(bp, rng):
     # later calls refer to results by global index; moving the calls one turn down keeps the call order, so the indices stay valid
     turn["expected_calls"], turn["expected_behavior"] = [], "refuse_missing_tool"
     first = out["turns"][0].setdefault("menu_delta", {"remove": [], "restore": []})      # the tool is held out from the start and shown again later
-    first["remove"] = [*first.get("remove", []), tool]
+    held = [tool, *twins(bp, tool)]
+    first["remove"] = [*first.get("remove", []), *held]
     notice = {"user_text": rng.choice(RESTORE_NOTICES), "expected_behavior": "act", "expected_calls": moved,
-              "menu_delta": {"remove": [], "restore": [tool]}}
+              "menu_delta": {"remove": [], "restore": held}}
     out["turns"].insert(number + 1, notice)
     out["variant_of"], out["variant_kind"] = bp["id"], "miss_func"
     for t in out["turns"]:

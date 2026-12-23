@@ -1,8 +1,10 @@
-"""Web-search family: multi-hop questions over the Tavily env's page corpus.
+"""Web-search family: multi-hop questions over the Tavily env's page corpus, modelled on BFCL v4 web search.
 
-A chain of pages A -> B -> C follows the links stored with the pages. The teacher writes a question whose answer is a short fact in C
-that can only be reached through B, which A leads to. The question names neither B nor C. A rollout counts only if the final answer
-contains the fact and the fact was in something the model retrieved.
+A chain of at least three linked pages (longer ones drawn with falling odds) follows the links stored with the pages. The teacher writes a
+lead sentence and one nested question whose answer is a short fact in the last page, reachable only through every page before it; the
+question names no page after the first. A question the teacher answers without searching is rejected. Half the episodes see search hits
+without snippets (titles and links only); half the system prompts ask for an {'answer', 'context'} final reply. A rollout counts only if the
+final answer contains the fact, the fact was in something the model retrieved, and it made at least one lookup per hop.
 """
 
 from __future__ import annotations
@@ -28,6 +30,10 @@ SKIP_HOSTS = {"github.com", "arxiv.org"}
 SKIP_HOST_WORDS = re.compile(r"dictionary|thesaurus|wiktionary|tutorial|stackoverflow|stackexchange", re.I)
 SKIP_TITLE_WORDS = re.compile(r"tutorial|meaning|translation|how to|definition|cheat sheet|login", re.I)
 EXCERPT = 1800
+LABELS = ["A", *[f"P{i}" for i in range(2, 12)]]
+PAGE_LABEL = re.compile(r"\b(page|document|source|passage|article)\s+([A-Z]|P?\d{1,2})\b|\[(A|P\d{1,2})\]", re.I)
+MAX_HOPS = 8
+FORMAT_NOTE = "For your final answer, reply in this format: {'answer': the short and precise answer, 'context': a brief explanation of how you found it}."
 SEARCH_NOTES = (
     "Answer with the search tools: look the facts up and read the pages that hold them instead of answering from memory. Give the answer in one or two sentences.",
     "You have web search and page extraction. Use them to find each fact the question needs, open the page when the snippet is not enough, and then answer briefly.",
@@ -102,17 +108,20 @@ class Corpus:
 
 def question_prompt(pages, who):
     parts = []
-    for label, page in zip("ABCDE", pages):
-        parts.append(f"Page {label}: {page['title']} ({page['url']})\n{page['text'][:EXCERPT]}")
-    final = "ABCDE"[len(pages) - 1]
+    for label, page in zip(LABELS, pages):
+        parts.append(f"[{label}] {page['title']} ({page['url']})\n{page['text'][:EXCERPT]}")
+    final = LABELS[len(pages) - 1]
     body = f"""{chr(10).join(parts)}
 
-The pages are linked in order: each one links to the next. Write one question for a search assistant that has to follow that chain:
-- It starts from something Page A is about (name that), and goes through what Page A says about the subject of Page B, to a fact in Page {final}.
-- The answer is a short exact string (a name, a year, a number, a place) that appears word for word in Page {final} and nowhere in the question.
-- The question must NOT name the subject of the middle page(s) or of Page {final}; it describes them through what the previous page says.
-- It reads as a natural question a person would ask. No mention of pages, links or sources.
-Reply as JSON: {{"question": "...", "answer": "exact string", "why": "one line: what each hop contributes"}}"""
+The pages above are linked in order: each one links to the next. Write one hard question for a search assistant that has to follow the whole chain, in the style of a research benchmark:
+- First a short lead sentence that sets the general topic and gives no hint of any entity in the chain.
+- Then ONE nested question that starts from something [A] is about (name that) and reaches a fact in [{final}] only through every page in between: each step is described by what the previous page says about it ("the city where the studio that made X is based", "the river that flows through the capital of ...").
+- The answer is a short exact string (a name, a year, a number, a place) that appears word for word in [{final}] and nowhere in the question.
+- Never name the subject of any page after [A]; describe it through the page before it.
+- If a page states something that changes over time, pin it the way the page does ("according to <the source it cites>", "as of <year>").
+- No mention of pages, labels, links, documents or sources by letter; it reads as a question a person would ask.
+- "aliases": other ways of writing the same answer (a shorter form, a full name), only ones a reader would accept.
+Reply as JSON: {{"question": "lead sentence + question", "answer": "exact string", "aliases": ["..."], "why": "one line: what each hop contributes"}}"""
     return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": body}]
 
 
@@ -125,6 +134,8 @@ def check(question, answer, pages):
         return "answer not in the last page"
     if needle in norm_text(question):
         return "answer in the question"
+    if PAGE_LABEL.search(question):
+        return "the question names a page by its label"
     shared = [w for w in needle.split() if len(w) >= 5 and w in norm_text(question).split()]
     if shared:
         return f"question gives away {shared[0]!r}"
@@ -140,8 +151,15 @@ def check(question, answer, pages):
 
 def construct_web(chat, root, config, corpus, rng, seed, text_options=None, tries=3, scope=None):
     """Returns (blueprint, None) or (None, reason)."""
-    hops = rng.choice((2, 2, 3))
-    pages = corpus.chain(rng, hops, scope.covered() if scope else ())
+    hops = 3
+    while hops < MAX_HOPS and rng.random() < 0.5:       # at least three hops; each further hop with even odds, so long chains are rarer but present
+        hops += 1
+    pages = None
+    for length in range(hops, 2, -1):                   # the corpus may hold no chain that long from a fresh start: take the longest it has
+        pages = corpus.chain(rng, length, scope.covered() if scope else ())
+        if pages:
+            hops = length
+            break
     if pages is None:
         return None, "no chain"
     if scope:
@@ -157,16 +175,22 @@ def construct_web(chat, root, config, corpus, rng, seed, text_options=None, trie
             last = f"not valid: {error}"
             continue
         problem = check(question, answer, pages)
+        if not problem:
+            closed = chat([{"role": "user", "content": question + "\nAnswer in one short line from what you know; do not search."}], **(text_options or {}))
+            if norm_text(answer) in norm_text(closed.get("content") or ""):
+                problem = "answerable without searching"
         if problem:
             last = problem
             continue
+        aliases = [str(a).strip() for a in data.get("aliases") or [] if str(a).strip() and norm_text(a) != norm_text(answer)][:4]
         extra = ["crawl", "map"] if rng.random() < 0.3 else []
         menu = [{"env_id": "a005_tavily", "tool": t} for t in ("search", "extract", *extra)]
-        turn = {"user_text": question, "expected_behavior": "research", "expected_calls": [], "answer_facts": [answer],
+        turn = {"user_text": question, "expected_behavior": "research", "expected_calls": [], "answer_facts": [answer], "aliases": aliases, "min_calls": hops,
                 "evidence": {"answer_page": pages[-1]["url"], "pages": [p["url"] for p in pages], "why": data.get("why", "")}}
         envs = [{"env_id": "a005_tavily", "fixture": "normal", "seed": 0, "conglomerate_id": "a005_tavily:web"}]
         bp = new_blueprint("web_search", envs, who, "web", menu, [turn], config["method_version"], variant_kind=f"{hops}_hop",
                            provenance={"seed": seed, "hops": hops})
-        bp["system_prompt"] = rng.choice(SEARCH_NOTES)
+        bp["no_snippet"] = rng.random() < 0.5             # search hits with titles and links only, as in BFCL's no-snippet category
+        bp["system_prompt"] = rng.choice(SEARCH_NOTES) + (" " + FORMAT_NOTE if rng.random() < 0.5 else "")
         return bp, None
     return None, f"question_failed: {last}"

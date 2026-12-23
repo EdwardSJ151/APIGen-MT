@@ -340,8 +340,8 @@ def test_a_turn_stops_when_the_conversation_passes_the_context_cap():
         def execute(self, name, arguments, turn=None):
             return {"ok": True, "result": "x" * 5000}
 
-    def chat(messages, tools=None, **options):
-        return {"content": "", "tool_calls": [{"id": "c", "function": {"name": "list_all", "arguments": "{}"}}]}
+    def chat(messages, tools=None, **options):      # a different call every step, so that only the cap and the step limit can stop it
+        return {"content": "", "tool_calls": [{"id": "c", "function": {"name": "list_all", "arguments": json.dumps({"page": len(messages)})}}]}
 
     messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "go"}]
     text, steps, error = acc.run_turn(chat, Session(), messages, 1, {}, max_context_chars=12000)
@@ -1239,3 +1239,31 @@ def test_a_plan_with_huge_answers_is_sent_back():
     big = {"turns": [{"expected_calls": [{"result_chars": 250000}, {"result_chars": 120000}]}]}
     assert "ask for fewer items" in construct.size_problem(big, 300000)
     assert construct.size_problem({"turns": [{"expected_calls": [{"result_chars": 1000}]}]}, 300000) is None
+
+
+@needs_envs
+def test_a_model_that_repeats_the_same_call_with_the_same_result_is_stopped_after_three_steps():
+    bp = smartcar_blueprint()
+    first = next(t["expected_calls"][0] for t in bp["turns"] if t["expected_calls"])
+
+    def looping(messages, tools=None, **options):
+        return {"content": "", "tool_calls": [{"id": "c", "type": "function", "function": {"name": first["tool"], "arguments": json.dumps(first["resolved_args"])}}]}
+
+    episode = acc.rollout(looping, ROOT, bp)
+    assert episode["turns"][0]["error"] == "stalled" and episode["turns"][0]["steps"] == acc.STALL_LIMIT
+    assert not acc.score(bp, episode)["ok"]
+
+
+def test_create_and_upsert_twins_are_held_out_together():
+    from v1_blueprints import miss_func_variant, twins
+    import random
+    turn = {"expected_behavior": "act", "expected_calls": [{"tool": "post_fee", "class": "write", "args": {}}]}
+    bp = {"id": "x", "envs": [], "menu": [{"tool": "post_fee"}, {"tool": "put_fee"}, {"tool": "get_fee"}], "turns": [turn]}
+    assert twins(bp, "post_fee") == ["put_fee"]
+    out = miss_func_variant(bp, random.Random(0))
+    assert out["turns"][0]["menu_delta"]["remove"] == ["post_fee", "put_fee"]
+    assert out["turns"][1]["menu_delta"]["restore"] == ["post_fee", "put_fee"]
+    used_before = {"id": "y", "envs": [], "menu": bp["menu"], "turns": [
+        {"expected_behavior": "act", "expected_calls": [{"tool": "put_fee", "class": "write", "args": {}}]}, turn]}
+    from v1_blueprints import miss_func_candidates
+    assert miss_func_candidates(used_before) == [(0, "put_fee")]      # post_fee is not a candidate: its twin is needed before its restore

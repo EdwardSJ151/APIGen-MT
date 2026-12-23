@@ -32,6 +32,7 @@ if __package__:
     from . import v1_families as families
     from . import v1_ledger as ledger_module
     from . import v1_memory as memory
+    from . import v1_coverage as coverage_module
     from . import v1_quota as quota_module
     from . import v1_web as web
     from .v1_envs import load_config, multistep_root, worlds_of
@@ -45,6 +46,7 @@ else:
     import v1_families as families
     import v1_ledger as ledger_module
     import v1_memory as memory
+    import v1_coverage as coverage_module
     import v1_quota as quota_module
     import v1_web as web
     from v1_envs import load_config, multistep_root, worlds_of
@@ -136,8 +138,9 @@ def debug_of(bp, episode):
     return shorten({"expected": expected, "did": did, "replies": text}, strings=600)
 
 
-def solve(chat, root, config, bp, out, tags, probes=None):
-    """Teacher attempts on a blueprint; returns True when one passes every check."""
+def solve(chat, root, config, bp, out, tags, probes=None, accept=None):
+    """Teacher attempts on a blueprint; returns True when one passes every check. `accept(episode)`: a further check on a passing episode
+    (tool-coverage runs: it must call a tool not called before); it returns None or the reason the episode is not kept."""
     last, episode = None, None
     for attempt in range(1, ATTEMPTS + 1):
         options = {**teacher_options(config, "rollout"), "temperature": 0.6 + 0.15 * (attempt - 1)}
@@ -155,6 +158,10 @@ def solve(chat, root, config, bp, out, tags, probes=None):
             last = {"error": f"{type(error).__name__}: {error}"}
             continue
         last = verdict
+        if verdict["ok"] and accept and (why := accept(episode)):
+            out.write("rejections.jsonl", {"stage": "coverage", "tags": tags, "blueprint_id": bp["id"], "reason": why})
+            out.count(f"rejected_coverage/{tags['family']}")
+            return False
         if verdict["ok"]:
             tags = {**tags, "failed_calls": failed_calls(episode)}
             out.write("episodes.jsonl", {"id": bp["id"], "text_key": text_key(bp), "tags": tags, "attempt": attempt, "teacher": chat.model,
@@ -239,8 +246,9 @@ def run_item(chat, root, config, probes, congs, args, item, out):
     novelty = config["generation"]["novelty"]
     rng = random.Random(seed_of(args.seed, family, kind, "+".join(envs), index))
     if family == "memory":
-        bp, reason = memory.construct_memory(chat, root, config, probes, congs, envs[0], rng, index, text_options=teacher_options(config, "text"),
-                                             scope=out.ledger.scope(f"memory:{envs[0]}", slot, index), overlap=novelty["memory_anchor_overlap"])
+        build = memory.construct_scenario if kind == "scenario" else memory.construct_memory
+        bp, reason = build(chat, root, config, probes, congs, envs[0], rng, index, text_options=teacher_options(config, "text"),
+                           scope=out.ledger.scope(f"memory:{kind or 'plain'}:{envs[0]}", slot, index), overlap=novelty["memory_anchor_overlap"])
         if bp is None:
             out.write("rejections.jsonl", {"stage": "construct", "family": family, "env": envs[0], "index": index, "reason": reason})
             out.count("rejected_construct/memory")
@@ -294,7 +302,7 @@ def run_mt_state(chat, root, config, probes, args, envs, index, slot, rng, out):
     siblings = {e: arm["congs"][e]["conglomerates"] for e in envs}
     chosen = []
     for env_id in envs:
-        pool = [c for c in siblings[env_id] if "mt_state" in c["families"]]
+        pool = [c for c in siblings[env_id] if "mt_state" in c["families"] and (not getattr(args, "cluster", None) or c["id"] == args.cluster)]
         for name, value in (args.force or {}).items():              # a forced axis (smoke test) is drawn only on clusters that can do it
             if value is True and name in axes_module.BOOLEAN_AXES:
                 pool = [c for c in pool if axes_module.capabilities([c], probes)[name]]
@@ -317,7 +325,7 @@ def run_mt_state(chat, root, config, probes, args, envs, index, slot, rng, out):
         bp, reason = construct.construct_mt(chat, root, config, probes, chosen, siblings, rng, index, fixture=worlds, plan_options=teacher_options(config, "plan"),
                                             text_options=teacher_options(config, "text"), axes=axes, graphs=arm["graphs"], graph_info=arm["graph_info"],
                                             scope=out.ledger.scope("+".join(c["id"] for c in chosen), slot, index),
-                                            similar_limit=config["generation"]["novelty"]["goal_similarity"])
+                                            similar_limit=config["generation"]["novelty"]["goal_similarity"], focus=getattr(args, "focus", None))
         if bp is not None and axes["large_results"]:
             total = blueprints.result_chars_total(bp)
             if total < config["generation"]["long_context_min_chars"]:
@@ -347,8 +355,8 @@ def run_mt_state(chat, root, config, probes, args, envs, index, slot, rng, out):
     if out.duplicate(text_key(bp)):
         out.count("duplicate")
         return False
-    tags = {**tags_of(bp), "arm": arm["name"], "axes": axes, "perturbed": axes_module.perturbed(axes)}
-    return solve(chat, root, config, bp, out, tags, probes)
+    tags = {**tags_of(bp), "arm": arm["name"], "axes": axes, "perturbed": axes_module.perturbed(axes), **({"focus": args.focus} if getattr(args, "focus", None) else {})}
+    return solve(chat, root, config, bp, out, tags, probes, accept=getattr(args, "accept", None))
 
 
 def drive_quota(chat, root, config, probes, congs, options, env_id, out):
@@ -379,7 +387,7 @@ def drive_quota(chat, root, config, probes, congs, options, env_id, out):
         kind, index = pick
         accepted = False
         try:
-            item = (family, kind if family in ("single_turn", "abstention") else None, [env_id], index, slot)
+            item = (family, kind if family in ("single_turn", "abstention") else options.kind if family == "memory" else None, [env_id], index, slot)
             accepted = bool(run_item(chat, root, config, probes, congs, forced.get(kind, options), item, out))
         finally:
             quota.report(kind, accepted)
@@ -423,6 +431,8 @@ def main(argv=None):
     gen.add_argument("--worlds", choices=["mix", "normal"], default="mix", help="mix: each multi-turn blueprint picks one of the env's worlds; normal: always the default world")
     gen.add_argument("--target", help="accepted episodes wanted per env (for web search, in total): a number, or `auto` for the multi-turn quota formula of the config; attempts continue until it is met, and a rerun continues from the saved state")
     gen.add_argument("--config")
+    gen.add_argument("--coverage", type=float, help="mt_state only: generate on each --env until this share of its tools is called (arms rotate; see v1_coverage)")
+    gen.add_argument("--used", help="with --coverage: JSON of the tools and clusters the existing data already uses (scripts/coverage_used.py)")
     options = parser.parse_args(argv)
     if options.command == "probe":
         import v1_probe  # noqa: PLC0415
@@ -442,6 +452,13 @@ def main(argv=None):
     teacher = config["teacher"]
     chat = Chat(teacher["base_url"], teacher.get("model"), timeout=teacher.get("timeout", 900))
     print(f"teacher {chat.model}", flush=True)
+    if options.family == "mt_state" and options.coverage:
+        arms_used = [options.arm if options.arm["name"] == n else arm_context(config, probes, n) for n in ("A", "C", "B")]
+        for env_id in options.env:
+            folder = Path(options.out) / env_id
+            outputs = {a["name"]: Output(folder / a["name"]) for a in arms_used}
+            coverage_module.drive_coverage(run_item, chat, root, config, probes, argparse.Namespace(**{**vars(options), "out": str(folder)}), env_id, arms_used, outputs)
+        return
     out = Output(options.out)
     if options.target:
         for env_id in options.env or (["a005_tavily"] if options.family == "web_search" else []):

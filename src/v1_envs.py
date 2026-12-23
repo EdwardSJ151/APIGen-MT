@@ -30,7 +30,7 @@ def load_config(path=None):
 
 
 def multistep_root(config):
-    root = Path(config["multistep_root"]).expanduser()
+    root = Path(os.environ.get("MULTISTEP_ROOT") or config["multistep_root"]).expanduser()   # MULTISTEP_ROOT: a clone elsewhere (the cluster jobs)
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
     return root

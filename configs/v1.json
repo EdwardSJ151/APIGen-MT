@@ -439,6 +439,7 @@
  },
  "generation": {
     "novelty": {"goal_similarity": 0.5, "memory_anchor_overlap": 3, "round_per_worker": 2},
+    "coverage": {"target": 0.6, "focus_tools": 2, "unreachable_after": 3, "min_attempts": 60, "attempts_per_missing_tool": 1.5},
     "long_context_min_chars": 8000,
   "large_result_bytes": 3000,
   "max_result_chars": 300000,
