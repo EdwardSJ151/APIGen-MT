@@ -130,6 +130,25 @@ Read in full by a fetch agent unless marked "search snippet". Numbers are the so
 - 2026-12-18 13:24 — **R1 checkpoints 25 and 50 on BFCL** (same 170 entries, instruct, fp8): base 58/8/38/35 (mean 34.8). Step 25: 54/12/24/50 (35.0). **Step 50: 64/20/40/60 (46.0)**, loops 1% of turns. First model at or above the base in every category; one seed, ±7 points per 50-entry category.
 - 2026-12-18 13:41 — **R1 full checkpoint curve** (mean of base/missF/missP/long): step 25 35.0, **step 50 46.0**, step 75 38.3 (56/22/40/35), step 100 35.5 (58/16/28/40); base 34.8. Tracks the training reward (peak in the second quarter). Reading: with 90 prompts and no KL, the policy over-fits after ~50 steps. Next: seed replicate at 50 steps; then the 22-env pool (R2).
 
+- 2026-12-24 07:32 — **Local queue L0/L1 trained; base on the larger BFCL subset (v2)**: L0 (filtered single-reply GRPO, 1,478 strict-filtered prompts, 100 steps, no KL, 3 h 02 min) and L1 (same + KL 0.005, 3 h 15 min) finished. Base Qwen3.5-4B on the whole v2 subset (instruct, fp8, eval seed 300): multi-turn base 51/100, miss_func 9/100, miss_param 37/100, long_context 46/100 (multi-turn 35.8%); old 170-entry subset 31/3/18/10 of 50/50/50/20, mean 38.5; web search 7.5% (11/100 with snippets, 4/100 without, local DuckDuckGo-style backend, not SearXNG); memory 52.7%; single calls non-live 85.9%, live 76.1%; irrelevance 82.1%; weighted subset total 47.2 (estimate on a subset, not the official score). The other categories were scored on a CPU copy (also the test of the cluster job's all-category scoring path). From L0 on, local scoring is the 400 multi-turn entries only (scripts/local_train/subset_ids_mt.py): `bfcl_run.py --run-ids` generates every id in the ids file, so the whole subset cost ~27 h per model on the 4060.
+
+- 2026-12-24 07:56 — **L0 step 50** on the 400 multi-turn entries (v2 subset): base 50, miss_func 15, miss_param 40, long_context 44 of 100 (149/400 = 37.3% vs base 143/400 = 35.8%); old 170-entry mean 33.0 (base 38.5). Mixed: miss_func +6 and miss_param +3, base -1 and long_context -2; one seed, within sampling noise.
+
+- 2026-12-24 09:15 — **L0 / L1 at steps 50 and 100** (400 multi-turn entries of the v2 subset, eval seed 300, base 143/400 = 35.8%, old-170 mean 38.5):
+
+  | model | base | miss_func | miss_param | long_context | total /400 | old-170 mean |
+  |---|---|---|---|---|---|---|
+  | base | 51 | 9 | 37 | 46 | 143 (35.8%) | 38.5 |
+  | L0 s50 (no KL) | 50 | 15 | 40 | 44 | 149 (37.3%) | 33.0 |
+  | L1 s50 (KL 0.005) | 46 | 28 | 37 | 47 | 158 (39.5%) | 39.0 |
+  | L0 s100 | 51 | 25 | 46 | 50 | 172 (43.0%) | 43.5 |
+  | L1 s100 | 59 | 29 | 38 | 49 | 175 (43.8%) | 44.0 |
+
+  | L0 s75 | 49 | 21 | 42 | 44 | 156 (39.0%) | 36.8 |
+  | L1 s75 | 40 | 12 | 32 | 43 | 127 (31.8%) | 28.3 |
+
+  Both runs gain mostly on miss_func (9 -> 25-29) and keep improving from step 50 to 100 (filtered single-reply GRPO, 1,478 strict-filtered prompts); KL 0.005 is ahead at step 50 (+9) and level at 100 (+3, within noise). One training seed, one eval seed. Step 75 (scored 2026-12-24 09:38 / 09:50) breaks the trend: L0 156 sits between its 50 and 100, L1 falls to 127 (below base) before 175 at step 100, so single checkpoints of one seed swing by ~40 entries; pick checkpoints on validation, not on one BFCL draw.
+
 ## 7. Training-side design for the paper (what reviewers will ask; 2026-12-18)
 
 The paper's claim is about the **data**: verified, stateful, graph-informed multi-turn episodes (arms A/B/C), and that they transfer to BFCL v4 and tau2. The training method is a means, so it must be (a) fixed across arms, (b) standard enough not to be the story, (c) shown not to be the only reason for the gains. Everything below is measured on the **full** BFCL v4 (all categories, overall score) and tau2, never on the 170-entry subset used for local direction-finding.

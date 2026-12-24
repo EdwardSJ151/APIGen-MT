@@ -125,3 +125,54 @@ def test_the_dft_objective_weights_each_token_loss_by_its_probability():
     core.lm_head.weight.grad = None
     (-torch.log_softmax(core.lm_head(torch.tensor([1.0, 0.0])), -1)[2] / 2).backward()
     assert torch.allclose(grad_clipped_only, core.lm_head.weight.grad, atol=1e-5)  # at ratio 1 the PSFT gradient is the CE gradient of that token
+
+
+def test_write_like_base_keeps_the_base_dtypes_and_files(tmp_path):
+    """Full fine-tuning checkpoints: trained tensors go in at the base's dtype (float32 decay and norms stay float32), the rest and the tokenizer
+    files are copied, and a trained tensor the base does not name is an error rather than a stale weight."""
+    from safetensors.torch import load_file, save_file
+
+    base = tmp_path / "base"
+    base.mkdir()
+    save_file({"layers.0.linear_attn.A_log": torch.zeros(4, dtype=torch.float32), "layers.0.mlp.up_proj.weight": torch.zeros(2, 2, dtype=torch.bfloat16),
+               "mtp.fc.weight": torch.ones(2, dtype=torch.bfloat16)}, base / "model.safetensors")
+    for name in ("config.json", "tokenizer.json", "chat_template.jinja"):
+        (base / name).write_text(name)
+    trained = {"layers.0.linear_attn.A_log": torch.full((4,), 0.123456789, dtype=torch.float32), "layers.0.mlp.up_proj.weight": torch.full((2, 2), 0.5)}
+    replaced, total = v1_train.write_like_base(base, tmp_path / "out", trained)
+    written = load_file(tmp_path / "out" / "model.safetensors")
+    assert (replaced, total) == (2, 3)
+    assert written["layers.0.linear_attn.A_log"].dtype == torch.float32 and written["layers.0.linear_attn.A_log"][0].item() == pytest.approx(0.123456789, abs=1e-7)
+    assert written["layers.0.mlp.up_proj.weight"].dtype == torch.bfloat16 and written["layers.0.mlp.up_proj.weight"][0, 0].item() == 0.5
+    assert torch.equal(written["mtp.fc.weight"], torch.ones(2, dtype=torch.bfloat16))
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["chat_template.jinja", "config.json", "model.safetensors", "tokenizer.json"]
+    with pytest.raises(ValueError, match="not in"):
+        v1_train.write_like_base(base, tmp_path / "out2", {**trained, "lm_head.extra": torch.zeros(1)})
+
+
+@needs_gpu
+def test_psft_full_mode_old_policy_is_a_frozen_copy_that_refresh_0_keeps(tiny):
+    """Full fine-tuning PSFT: the old log-probabilities are the model's own at the start (a bf16 copy, decay and norms float32), and with
+    refresh 0 they stay those of the starting model after the weights move; the copy never takes gradients."""
+    import copy
+    from types import SimpleNamespace
+
+    model = copy.deepcopy(tiny).float()
+    ids, labels = row(128, 40)
+    trainer = SimpleNamespace(_old=None, refresh=0, state=SimpleNamespace(global_step=0))
+    old_logp = lambda: v1_train.trainer_class().old_logp_full(trainer, model, {"input_ids": ids, "labels": labels})
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        first = old_logp()
+        logits = model(input_ids=ids).logits[0, :-1].float()
+    target = labels[0, 1:]
+    own = -torch.nn.functional.cross_entropy(logits[target != -100], target[target != -100], reduction="none")
+    assert torch.allclose(first, own, atol=0.05)
+    copy_ = trainer._old[1]
+    assert all(not p.requires_grad for p in copy_.parameters())
+    assert all(p.dtype == (torch.float32 if n.endswith("A_log") or n.endswith("linear_attn.norm.weight") else torch.bfloat16) for n, p in copy_.named_parameters())
+    with torch.no_grad():
+        for p in model.parameters():
+            p.add_(0.05 * torch.randn_like(p))
+    trainer.state.global_step = 50
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        assert torch.equal(old_logp(), first)      # refresh 0: still the starting model
