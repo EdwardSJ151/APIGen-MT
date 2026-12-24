@@ -20,6 +20,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import numpy as np
+import torch
 from trl import AsyncGRPOConfig, AsyncGRPOTrainer
 from trl.chat_template_utils import parse_response
 from trl.trainer.async_grpo_trainer import AsyncRolloutLoop, Rollout
@@ -40,7 +42,30 @@ else:
 logger = logging.getLogger(__name__)
 
 
-class V1RolloutLoop(AsyncRolloutLoop):
+class RetireSolved:
+    """A prompt whose whole group scored 1.0 is not sampled again (FireFly: "permanently removed"): TRL already leaves such a group out of the loss,
+    but would keep spending rollouts on it. Keyed on the prompt's content (a slice id or a blueprint id), so repeated lines of one prompt retire
+    together. `retire_solved=False` keeps the old behaviour."""
+
+    def __init__(self, *, retire_solved=True, **loop_kwargs):
+        super().__init__(**loop_kwargs)
+        self._retire_solved, self._retired = retire_solved, set()
+
+    def compute_advantages(self, group):
+        advantages = super().compute_advantages(group)
+        rewards = np.asarray(group.rewards, dtype=float)
+        solved = bool(len(rewards)) and not np.isnan(rewards).any() and bool((rewards >= 1.0).all())
+        if self._retire_solved and solved:
+            self._retired.add(group.prompts[0][0]["content"])
+        self._rates["v1/retired_groups_frac"][0] += int(solved)
+        self._rates["v1/retired_groups_frac"][1] += 1
+        return advantages
+
+    def filter_prompt(self, row_index, row, epoch):
+        return row["prompt"][0]["content"] not in self._retired
+
+
+class V1RolloutLoop(RetireSolved, AsyncRolloutLoop):
     """One rollout = one blueprint played turn by turn; every model call is a sampling request of the vLLM server and a TurnRecord of the rollout."""
 
     def __init__(self, *, episodes, max_context_chars, token_limit, penalise=False, **loop_kwargs):
@@ -90,11 +115,43 @@ class V1RolloutLoop(AsyncRolloutLoop):
         return Rollout(completion, [t for turn in turns for t in turn.output_ids], turns, len(calls), sum(1 for c in calls if not c["result"].get("ok")), reward)
 
 
-class V1AsyncGRPOTrainer(AsyncGRPOTrainer):
+class KLAnchor:
+    """Adds `kl_beta` x KL(policy || base) to the GRPO loss, so the policy cannot drift far from the model it started from (AsyncGRPO has no
+    reference model). The base is the same weights with the LoRA adapter switched off, so no second model is held in memory. The policy's
+    log-probabilities are the ones the GRPO loss itself computed (captured from its forward call); the base's come from one more forward pass
+    without gradients. Per-token estimator k3 = exp(r) - r - 1 with r = log p_base - log p_policy (unbiased, never negative, as in GRPO),
+    normalised like the policy loss (by the trained tokens of the step)."""
+
+    kl_beta = 0.0
+
+    def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+        if not self.kl_beta:
+            return super().compute_loss(model, inputs, return_outputs, num_items_in_batch)
+        captured = {}
+
+        def forward(**kwargs):
+            captured["kwargs"], captured["outputs"] = kwargs, model(**kwargs)
+            return captured["outputs"]
+
+        loss = super().compute_loss(forward, inputs, return_outputs, num_items_in_batch)
+        token_index = inputs["token_index"][inputs["token_index"] >= 0]
+        policy = captured["outputs"].log_probs.flatten()[token_index]
+        with torch.no_grad(), self.accelerator.unwrap_model(model).disable_adapter():
+            base = model(**captured["kwargs"]).log_probs.flatten()[token_index]
+        ratio = base - policy
+        kl = torch.exp(ratio) - ratio - 1
+        if num_items_in_batch is None:
+            num_items_in_batch = inputs["global_n_tokens"][0]
+        normalizer = num_items_in_batch.clamp(min=1.0) / self.accelerator.num_processes
+        self._metrics["train"]["kl"].append(kl.detach().mean().item())
+        return loss + self.kl_beta * kl.sum() / normalizer
+
+
+class V1AsyncGRPOTrainer(KLAnchor, AsyncGRPOTrainer):
     loop_cls = V1RolloutLoop
 
 
-class V1SliceLoop(AsyncRolloutLoop):
+class V1SliceLoop(RetireSolved, AsyncRolloutLoop):
     """Slice-level GRPO: a rollout is one reply to the conversation of a slice (v1_rl.slices_of), scored against the reference message."""
 
     def __init__(self, *, slices, text_reward="strict", **loop_kwargs):
@@ -119,7 +176,7 @@ class V1SliceLoop(AsyncRolloutLoop):
         return Rollout([reply], list(turn.output_ids), [turn], len(reply.get("tool_calls") or []), 0, slice_reward(piece["reference"], reply, self._text_reward))
 
 
-class V1SliceTrainer(AsyncGRPOTrainer):
+class V1SliceTrainer(KLAnchor, AsyncGRPOTrainer):
     loop_cls = V1SliceLoop
 
 
@@ -144,6 +201,8 @@ def main(argv=None):
                         help="slices: how a reply without calls is scored when the reference has none; original = S-GRPO 1 (full credit for any such reply)")
     parser.add_argument("--penalise", action="store_true", help="subtract v1_rl.call_penalty (extra and repeated calls) from the reward")
     parser.add_argument("--save-steps", type=int, default=25, help="checkpoint interval; the last checkpoint is often not the best, so evaluate several")
+    parser.add_argument("--keep-solved", action="store_true", help="keep sampling prompts whose whole group scored 1.0 (default: retire them)")
+    parser.add_argument("--kl", type=float, default=0.0, help="weight of KL(policy || base model) added to the loss (LoRA only: the base is the adapter switched off); 0 = none, as before")
     parser.add_argument("--dtype", choices=["bfloat16", "float32"], help="weights of the trainer; default bfloat16 for LoRA (the adapter itself is float32), float32 for full fine-tuning")
     options = parser.parse_args(argv)
     from datasets import Dataset
@@ -160,7 +219,10 @@ def main(argv=None):
         vllm_server_base_url=options.server, temperature=1.0, epsilon_high=0.28, max_steps=options.steps, gradient_accumulation_steps=options.grad_accum, dtype=options.dtype or ("bfloat16" if options.mode == "lora" else "float32"), bf16=True, gradient_checkpointing=True,
         gradient_checkpointing_kwargs={"use_reentrant": False}, save_strategy="steps", save_steps=options.save_steps, report_to=[], seed=options.seed)
     trainer_cls = V1SliceTrainer if options.slices else V1AsyncGRPOTrainer
-    trainer_cls._rollout_loop_kwargs = {"slices": str(Path(options.slices).resolve()), "text_reward": options.text_reward} if options.slices else {"episodes": [str(Path(p).resolve()) for p in options.episodes], "max_context_chars": 3 * options.token_budget, "token_limit": options.token_budget, "penalise": options.penalise}
+    if options.kl and options.mode != "lora":
+        parser.error("--kl needs --mode lora (the base model is the LoRA adapter switched off)")
+    trainer_cls.kl_beta = options.kl
+    trainer_cls._rollout_loop_kwargs = ({"slices": str(Path(options.slices).resolve()), "text_reward": options.text_reward} if options.slices else {"episodes": [str(Path(p).resolve()) for p in options.episodes], "max_context_chars": 3 * options.token_budget, "token_limit": options.token_budget, "penalise": options.penalise}) | {"retire_solved": not options.keep_solved}
     peft = LoraConfig(r=options.rank, lora_alpha=2 * options.rank, target_modules=LORA_TARGETS, task_type="CAUSAL_LM") if options.mode == "lora" else None
     trainer = trainer_cls(model=options.model, args=config, train_dataset=Dataset.from_list(rows).shuffle(seed=options.seed), peft_config=peft)
     trainer.train()

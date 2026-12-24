@@ -8,6 +8,8 @@ never-solved slices whose replies were at least well formed calls (Fathoming kee
 
 import argparse
 import json
+import queue
+import threading
 import random
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -60,27 +62,35 @@ def main():
     if rates_path.exists():
         done = {r["id"]: r for r in map(json.loads, rates_path.read_text().splitlines())}
     clients = [OpenAI(base_url=url, api_key="EMPTY", timeout=900) for url in options.server]
+    slots, write_lock = queue.Queue(), threading.Lock()
+    for _ in range(max(1, options.workers // len(clients))):
+        for client in clients:
+            slots.put(client)
 
     def score(numbered):
         number, line = numbered
-        client = clients[number % len(clients)]
         piece = json.loads(line)
         if piece["id"] in done:
             return done[piece["id"]]
+        client = slots.get()      # the server with a free slot: a faster GPU takes more slices
         try:
             replies = client.chat.completions.create(model=options.model, messages=api_messages(piece["messages"]), tools=piece["tools"] or None, n=options.k,
                                                      temperature=1.0, max_tokens=1024, extra_body={"chat_template_kwargs": {"enable_thinking": False}, "top_p": 1.0, "top_k": -1})
         except BadRequestError as error:
             return {"id": piece["id"], "rejected": str(error)[:300]}
+        finally:
+            slots.put(client)
         answers = [{"content": m.get("content") or "", "tool_calls": m.get("tool_calls") or []} for m in (c.message.model_dump() for c in replies.choices)]
         record = {"id": piece["id"], "replies": answers}       # the answers themselves, so any reward can be computed from one sampling pass
-        with open(rates_path, "a") as f:
+        with write_lock, open(rates_path, "a") as f:      # one record at a time: a record of several KB written by two threads at once interleaves
             f.write(json.dumps(record) + "\n")
         return record
 
     with ThreadPoolExecutor(options.workers) as pool:
         records = {r["id"]: r for r in pool.map(score, enumerate(lines))}
     rejected = [r for r in records.values() if "rejected" in r]
+    if len(rejected) > 0.1 * len(records):      # a server set up wrong (no tool parser, a short window) refuses everything: fail, do not write an empty filter
+        sys.exit(f"{len(rejected)} of {len(records)} slices refused by the server, e.g. {rejected[0]['rejected']}")
     rng = random.Random(0)
     kept, histogram = 0, [0] * (options.k + 1)
     with open(out / f"slices_{options.text_reward}.jsonl", "w") as f:

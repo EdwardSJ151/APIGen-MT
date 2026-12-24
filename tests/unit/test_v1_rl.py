@@ -112,3 +112,84 @@ def test_original_text_reward_is_s_grpo_1s():
     assert rl.slice_reward(answer, asks, "original") == 1.0          # S-GRPO 1 (2026-12-18): any reply without a call
     assert rl.slice_reward(answer, {"content": "", "tool_calls": []}, "original") == 1.0
     assert rl.slice_reward(answer, asks) == 0.0                      # the default stays the strict rule
+
+
+def test_kl_anchor_adds_the_base_model_kl_to_the_grpo_loss():
+    """KLAnchor (v1_rl_train): zero KL when the policy equals the base, a positive KL term otherwise, normalised like the policy loss."""
+    import contextlib
+    from collections import defaultdict
+    from types import SimpleNamespace
+    import pytest
+    torch = pytest.importorskip("torch")
+    v1_rl_train = pytest.importorskip("v1_rl_train")
+
+    class Model:
+        def __init__(self, shift):
+            self.shift, self.disabled = torch.tensor(shift, requires_grad=True), False
+
+        def __call__(self, **kwargs):
+            base = torch.log(torch.tensor([[0.5, 0.25, 0.25]]))
+            return SimpleNamespace(log_probs=base if self.disabled else base + self.shift)
+
+        @contextlib.contextmanager
+        def disable_adapter(self):
+            self.disabled = True
+            yield
+            self.disabled = False
+
+    class Base:
+        def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+            model(input_ids=None)
+            return torch.tensor(1.0)
+
+    class Trainer(v1_rl_train.KLAnchor, Base):
+        kl_beta = 0.5
+        accelerator = SimpleNamespace(unwrap_model=lambda m: m, num_processes=1)
+        _metrics = {"train": defaultdict(list)}
+
+    inputs = {"token_index": torch.tensor([0, 2, -1]), "global_n_tokens": torch.tensor([2.0])}
+    same = Trainer().compute_loss(Model(0.0), inputs)
+    assert same.item() == pytest.approx(1.0)
+    model = Model(-0.2)
+    loss = Trainer().compute_loss(model, inputs)
+    r = 0.2
+    assert loss.item() == pytest.approx(1.0 + 0.5 * 2 * (torch.exp(torch.tensor(r)) - r - 1).item() / 2, rel=1e-5)
+    loss.backward()
+    assert model.shift.grad is not None and model.shift.grad.item() != 0
+    Trainer.kl_beta = 0.0
+    assert Trainer().compute_loss(Model(-0.2), inputs).item() == pytest.approx(1.0)
+
+
+def test_retire_solved_stops_sampling_a_prompt_whose_whole_group_scored_one():
+    """RetireSolved (v1_rl_train): a group that all scored 1.0 retires its prompt; a mixed group, a group with an unscorable rollout and
+    retire_solved=False do not."""
+    from collections import defaultdict
+    from types import SimpleNamespace
+    import numpy as np
+    import pytest
+    v1_rl_train = pytest.importorskip("v1_rl_train")
+
+    class Base:
+        def __init__(self, **kwargs):
+            self._rates = defaultdict(lambda: [0.0, 0.0])
+
+        def compute_advantages(self, group):
+            return np.zeros(len(group.rewards))
+
+    class Loop(v1_rl_train.RetireSolved, Base):
+        pass
+
+    def group(prompt_id, rewards):
+        return SimpleNamespace(prompts=[[{"role": "user", "content": prompt_id}]] * len(rewards), rewards=np.array(rewards, dtype=float))
+
+    row = lambda prompt_id: {"prompt": [{"role": "user", "content": prompt_id}]}
+    loop = Loop()
+    loop.compute_advantages(group("a", [1.0, 1.0, 1.0]))
+    loop.compute_advantages(group("b", [1.0, 0.5, 1.0]))
+    loop.compute_advantages(group("c", [1.0, float("nan"), 1.0]))
+    assert not loop.filter_prompt(0, row("a"), 0)
+    assert loop.filter_prompt(1, row("b"), 0) and loop.filter_prompt(2, row("c"), 0)
+    assert loop._rates["v1/retired_groups_frac"] == [1.0, 3.0]
+    keep = Loop(retire_solved=False)
+    keep.compute_advantages(group("a", [1.0, 1.0]))
+    assert keep.filter_prompt(0, row("a"), 0)
