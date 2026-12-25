@@ -134,7 +134,14 @@ def trainer_class():
 
         def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
             core = self.accelerator.unwrap_model(model)
-            core = core.get_base_model() if hasattr(core, "get_base_model") else core
+            if hasattr(core, "peft_config"):
+                return self.supervised(model, core.get_base_model(), inputs, return_outputs, num_items_in_batch)
+            # `bf16=True` wraps only the forward of the outer model, and the loss calls the language model inside it: without this context the float32
+            # master weights compute in float32, where attention has no flash kernel and builds the length x length table (218 GiB for 60k tokens)
+            with self.accelerator.autocast():
+                return self.supervised(model, core, inputs, return_outputs, num_items_in_batch)
+
+        def supervised(self, model, core, inputs, return_outputs, num_items_in_batch):
             old = self.old_logp(model, core, inputs) if self.objective == "psft" else None
             if self.objective == "psft" and self._clipped is None:
                 self._clipped = [0, 0]
@@ -190,21 +197,35 @@ def train(options):
         model = get_peft_model(model, LoraConfig(r=options.rank, lora_alpha=2 * options.rank, lora_dropout=0.0, target_modules=LORA_TARGETS_FROZEN_DELTANET if options.freeze_deltanet else LORA_TARGETS, task_type="CAUSAL_LM"))
         model.enable_input_require_grads()
         model.print_trainable_parameters()
-    callbacks = [epoch_checkpoints(options.out, options.source or model_id(options.size))] if options.mode == "full" else []
+    callbacks = [epoch_checkpoints(options.out, options.source or model_id(options.size))] if options.mode == "full" and not options.probe else []
     arguments = TrainingArguments(
-        output_dir=options.out, bf16=True, per_device_train_batch_size=1, gradient_accumulation_steps=options.grad_accum,
+        output_dir=options.out, bf16=True, per_device_train_batch_size=1, gradient_accumulation_steps=1 if options.probe else options.grad_accum,
         num_train_epochs=options.epochs, learning_rate=options.lr or defaults["lr"], weight_decay=defaults["weight_decay"],
         lr_scheduler_type="cosine", warmup_steps=0.05, max_grad_norm=1.0, optim="adamw_torch_fused", gradient_checkpointing=True,
         gradient_checkpointing_kwargs={"use_reentrant": False}, logging_steps=1, save_strategy="epoch" if options.mode == "lora" else "no", save_only_model=True,
-        remove_unused_columns=False, dataloader_num_workers=0, report_to=[], seed=options.seed, max_steps=options.max_steps)
-    dataset = load_from_disk(options.data)
+        remove_unused_columns=False, dataloader_num_workers=0, report_to=[], seed=options.seed, max_steps=2 if options.probe else options.max_steps)
+    dataset = rows_within(load_from_disk(options.data), options.max_tokens, options.probe)
     trainer = trainer_class()(model=model, args=arguments, train_dataset=dataset, data_collator=collate, callbacks=callbacks)
     trainer.objective = options.objective
     trainer.refresh = options.psft_refresh
     trainer.train()
-    if options.mode == "lora":
+    if options.mode == "lora" and not options.probe:
         trainer.save_model(options.out)
-    print(f"saved -> {options.out} (peak memory {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB)")
+    print(f"{'probe passed, nothing saved' if options.probe else 'saved'} -> {options.out} (peak memory {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB)")
+
+
+def rows_within(dataset, max_tokens=None, probe=False):
+    """The rows of at most `max_tokens` tokens; for a memory probe only the longest of them, twice (the second step holds the optimizer state too)."""
+    lengths = [len(ids) for ids in dataset["input_ids"]] if max_tokens or probe else []
+    kept = [i for i, n in enumerate(lengths) if not max_tokens or n <= max_tokens]
+    if probe:
+        longest = max(kept, key=lengths.__getitem__)
+        print(f"memory probe: one row of {lengths[longest]} tokens")
+        return dataset.select([longest, longest])
+    if max_tokens:
+        print(f"{len(lengths) - len(kept)} of {len(lengths)} rows are over {max_tokens} tokens and left out")
+        return dataset.select(kept)
+    return dataset
 
 
 def epoch_checkpoints(out, source):
@@ -285,6 +306,8 @@ def main(argv=None):
     t.add_argument("--freeze-deltanet", action="store_true", help="LoRA on the attention layers and MLPs only, not on the DeltaNet projections")
     t.add_argument("--grad-accum", type=int, default=32)
     t.add_argument("--max-steps", type=int, default=-1)
+    t.add_argument("--max-tokens", type=int, help="leave out rows longer than this")
+    t.add_argument("--probe", action="store_true", help="two optimizer steps on the longest row, nothing saved: does it fit on the card?")
     t.add_argument("--seed", type=int, default=0)
     t.add_argument("--psft-refresh", type=int, default=4, help="psft: optimizer steps between old-policy snapshots; 0 keeps the starting model")
     t.add_argument("--objective", choices=["ce", "dft", "psft"], default="ce",
