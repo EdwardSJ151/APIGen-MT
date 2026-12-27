@@ -2,7 +2,8 @@
 private dataset repo with an updated MANIFEST.json, and tagged. Adds:
   prompts/L3_4b.jsonl   the prompts of the local run L3 (filtered with base Qwen3.5-4B, plus recovery slices; runs/v1/local_kl/L3_prompts_all.jsonl)
   prompts/L3_9b.jsonl   the same pool and rule filtered with base Qwen3.5-9B (runs/v1/local_kl/L3_9b_prompts.jsonl)
-  sft/dft_rows.jsonl    5,000 rows (seed 0) of the bundle's SFT rows, none from a conversation of either prompt set, so SFT and GRPO never share one
+  sft/dft_row_ids.txt   the ids of 5,000 rows (seed 0) of the bundle's sft/rows.jsonl, none from a conversation of either prompt set, so SFT and GRPO
+                        never share one (ids only: the rows are in the bundle already, and the private quota is small)
 
     python scripts/final_bundle.py --out <empty dir> [--upload --tag v2-nomw-final-2026-12-27]
 """
@@ -57,12 +58,12 @@ def main():
         shutil.copyfile(source, out / "prompts" / f"{name}.jsonl")
     rows = [line for line in ROWS.read_text().splitlines() if conversation(json.loads(line)["id"]) not in used]
     random.Random(0).shuffle(rows)
-    (out / "sft" / "dft_rows.jsonl").write_text("\n".join(rows[:DFT_ROWS]) + "\n")
+    (out / "sft" / "dft_row_ids.txt").write_text("".join(json.loads(line)["id"] + "\n" for line in rows[:DFT_ROWS]))
     added = {}
-    for path in sorted(p for p in out.rglob("*.jsonl")):
+    for path in sorted(p for p in out.rglob("*") if p.suffix in (".jsonl", ".txt")):
         name = str(path.relative_to(out))
         added[name] = {"sha256": sha256(path), "bytes": path.stat().st_size, "lines": sum(1 for _ in open(path))}
-    left = {conversation(json.loads(line)["id"]) for line in (out / "sft" / "dft_rows.jsonl").read_text().splitlines()}
+    left = {conversation(i) for i in (out / "sft" / "dft_row_ids.txt").read_text().split()}
     assert not left & used
     manifest["files"].update(added)
     manifest["final_jobs"] = {"added": sorted(added), "sft_rows_left_after_excluding_prompt_conversations": len(rows),
