@@ -56,6 +56,8 @@ def main():
         assert len(ids) == len(set(ids)) and len(ids) >= 200, (name, len(ids))
         used |= {conversation(i) for i in ids}
         shutil.copyfile(source, out / "prompts" / f"{name}.jsonl")
+    if len({sha256(p) for p in PROMPTS.values()}) < len(PROMPTS):
+        raise SystemExit("two prompt sets are the same file: the 9B filter has not written its own")
     rows = [line for line in ROWS.read_text().splitlines() if conversation(json.loads(line)["id"]) not in used]
     random.Random(0).shuffle(rows)
     (out / "sft" / "dft_row_ids.txt").write_text("".join(json.loads(line)["id"] + "\n" for line in rows[:DFT_ROWS]))
