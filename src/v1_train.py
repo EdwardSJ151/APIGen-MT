@@ -74,12 +74,21 @@ def trainer_class():
     from transformers import Trainer
 
     class SupervisedLossTrainer(Trainer):
-        # the loss is divided by the number of supervised tokens of the whole accumulated batch, so the Trainer must not divide it again
-        loss_is_scaled_for_ga = True
+        # loss_norm "token" (default): the summed token loss of each row is divided by the number of supervised tokens of the whole accumulated
+        # batch, so every supervised token weighs the same (the mean the DFT and PSFT papers use). The Trainer counts those tokens and passes them as
+        # `num_items_in_batch` only when it believes the model takes loss kwargs; Qwen3.5 says it does not, so this is set after __init__.
+        # loss_norm "row_old": the runs before 2026-12-25. Each row's loss is its own token mean and the Trainer divides by the accumulation
+        # steps, so every row weighs the same whatever its length (a short single-turn row counts as much as a long conversation).
         objective = "ce"
         refresh = 4  # PSFT: optimizer steps between snapshots of the old policy (the paper's best interval); 0 keeps the starting model for the whole run
         _old = None
         _clipped = None
+
+        def __init__(self, *args, loss_norm="token", **kwargs):
+            super().__init__(*args, **kwargs)
+            assert loss_norm in ("token", "row_old"), loss_norm
+            self.loss_norm = loss_norm
+            self.model_accepts_loss_kwargs = loss_norm == "token"
 
         def old_logp(self, model, core, inputs):
             """Log-probabilities of the supervised tokens under the old snapshot. LoRA: the trainable (adapter) weights are swapped for the
@@ -145,7 +154,10 @@ def trainer_class():
             old = self.old_logp(model, core, inputs) if self.objective == "psft" else None
             if self.objective == "psft" and self._clipped is None:
                 self._clipped = [0, 0]
-            loss = supervised_loss(core, inputs["input_ids"], inputs["labels"], num_items_in_batch, self.objective, old, clipped=self._clipped)
+            count = num_items_in_batch if self.loss_norm == "token" else None
+            loss = supervised_loss(core, inputs["input_ids"], inputs["labels"], count, self.objective, old, clipped=self._clipped)
+            if count is not None and self.args.average_tokens_across_devices and self.accelerator.num_processes > 1:
+                loss = loss * self.accelerator.num_processes      # the count is summed over the processes and DDP averages the gradients
             return (loss, None) if return_outputs else loss
 
         def log(self, logs, *args, **kwargs):
@@ -205,7 +217,7 @@ def train(options):
         gradient_checkpointing_kwargs={"use_reentrant": False}, logging_steps=1, save_strategy="epoch" if options.mode == "lora" else "no", save_only_model=True,
         remove_unused_columns=False, dataloader_num_workers=0, report_to=[], seed=options.seed, max_steps=2 if options.probe else options.max_steps)
     dataset = rows_within(load_from_disk(options.data), options.max_tokens, options.probe)
-    trainer = trainer_class()(model=model, args=arguments, train_dataset=dataset, data_collator=collate, callbacks=callbacks)
+    trainer = trainer_class()(model=model, args=arguments, train_dataset=dataset, data_collator=collate, callbacks=callbacks, loss_norm=options.loss_norm)
     trainer.objective = options.objective
     trainer.refresh = options.psft_refresh
     trainer.train()
@@ -309,6 +321,8 @@ def main(argv=None):
     t.add_argument("--max-tokens", type=int, help="leave out rows longer than this")
     t.add_argument("--probe", action="store_true", help="two optimizer steps on the longest row, nothing saved: does it fit on the card?")
     t.add_argument("--seed", type=int, default=0)
+    t.add_argument("--loss-norm", choices=["token", "row_old"], default="token",
+                   help="token: mean over every supervised token of the accumulated batch; row_old: each row's own mean, rows weighted equally (runs before 2026-12-25)")
     t.add_argument("--psft-refresh", type=int, default=4, help="psft: optimizer steps between old-policy snapshots; 0 keeps the starting model")
     t.add_argument("--objective", choices=["ce", "dft", "psft"], default="ce",
                    help="ce: cross-entropy; dft: probability-weighted cross-entropy (DFT); psft: clipped trust-region SFT (PSFT)")

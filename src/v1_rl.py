@@ -48,11 +48,17 @@ def blueprints_of(episode_files):
     return found
 
 
-def prompt_rows(blueprints):
-    """One dataset row per playable blueprint. The prompt is the blueprint id: the rollout loop looks the blueprint up and writes the real
-    conversation itself, since each blueprint has its own tool menu and scripted user turns."""
+def prompt_rows(blueprints, families=("mt_state",)):
+    """One dataset row per playable blueprint of `families` (only memory blueprints play over several sessions). The prompt is the blueprint id: the
+    rollout loop looks the blueprint up and writes the real conversation itself, since each blueprint has its own tool menu and scripted user turns."""
     return [{"prompt": [{"role": "user", "content": bp["id"]}], "bp_id": bp["id"], "env": bp["envs"][0]["env_id"]}
-            for bp in blueprints.values() if bp["family"] == "mt_state" and not any(t.get("new_session") for t in bp["turns"])]
+            for bp in blueprints.values() if bp["family"] in families and (bp["family"] == "memory" or not any(t.get("new_session") for t in bp["turns"]))]
+
+
+def mixed_rows(slice_rows, played_rows, share):
+    """The prompts of a mixed run: every slice once, and the played tasks repeated whole until they make up about `share` of the rows."""
+    copies = max(1, round(share / (1 - share) * len(slice_rows) / len(played_rows)))
+    return slice_rows + played_rows * copies
 
 
 def play(chat, root, probes, bp, max_context_chars, penalise=False):

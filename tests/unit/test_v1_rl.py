@@ -193,3 +193,47 @@ def test_retire_solved_stops_sampling_a_prompt_whose_whole_group_scored_one():
     keep = Loop(retire_solved=False)
     keep.compute_advantages(group("a", [1.0, 1.0]))
     assert keep.filter_prompt(0, row("a"), 0)
+
+
+def test_a_mixed_run_scores_each_prompt_its_own_way_and_weighs_a_played_task_like_a_slice(monkeypatch):
+    """V1MixedLoop (v1_rl_train): a slice id goes to the slice reward, a blueprint id is played; a played group's advantages are scaled by its length,
+    a slice's are untouched; a solved group retires its prompt whatever its kind."""
+    import asyncio
+    from collections import defaultdict
+    from types import SimpleNamespace
+    import numpy as np
+    import pytest
+    v1_rl_train = pytest.importorskip("v1_rl_train")
+    Mixed = v1_rl_train.V1MixedLoop
+    assert [c.__name__ for c in Mixed.__mro__[:5]] == ["V1MixedLoop", "V1SliceLoop", "V1RolloutLoop", "RetireSolved", "AsyncRolloutLoop"]
+    loop = Mixed.__new__(Mixed)
+    loop._slices, loop._blueprints = {"s:m1": {}}, {"b1": {"family": "memory"}}
+    loop._reply_tokens, loop._retire_solved, loop._retired, loop._rates = 160, True, set(), defaultdict(lambda: [0.0, 0.0])
+
+    async def as_slice(self, prompt, tools, group_id=0):
+        return "slice"
+
+    async def as_play(self, prompt, tools, group_id=0):
+        return "played"
+
+    monkeypatch.setattr(v1_rl_train.V1SliceLoop, "generate_one", as_slice)
+    monkeypatch.setattr(v1_rl_train.V1RolloutLoop, "generate_one", as_play)
+    prompt = lambda name: [{"role": "user", "content": name}]
+    assert asyncio.run(loop.generate_one(prompt("s:m1"), None)) == "slice" and asyncio.run(loop.generate_one(prompt("b1"), None)) == "played"
+    group = lambda name, rewards, tokens: SimpleNamespace(prompts=[prompt(name)] * len(rewards), rewards=np.array(rewards), completions_ids=[[0] * tokens] * len(rewards))
+    np.testing.assert_allclose(loop.compute_advantages(group("s:m1", [0.0, 1.0], 1600)), [-1, 1], atol=1e-6)
+    np.testing.assert_allclose(loop.compute_advantages(group("b1", [0.0, 1.0], 1600)), [-0.1, 0.1], atol=1e-6)
+    np.testing.assert_allclose(loop.compute_advantages(group("b1", [0.0, 1.0], 40)), [-1, 1], atol=1e-6)      # never scaled up
+    assert loop._rates["v1/memory_reward"] == [2.0, 4.0] and not loop._retired
+    loop.compute_advantages(group("b1", [1.0, 1.0], 1600))
+    assert loop._retired == {"b1"} and not loop.filter_prompt(0, {"prompt": prompt("b1")}, 0) and loop.filter_prompt(1, {"prompt": prompt("s:m1")}, 0)
+
+
+def test_played_tasks_are_repeated_to_their_share_and_only_memory_may_hold_several_sessions():
+    blueprint = lambda name, family, sessions: {"id": name, "family": family, "envs": [{"env_id": "e"}], "turns": [{}] + [{"new_session": True}] * (sessions - 1)}
+    found = {b["id"]: b for b in (blueprint("m", "memory", 3), blueprint("w", "web_search", 1), blueprint("t", "mt_state", 1), blueprint("t2", "mt_state", 2))}
+    names = lambda rows: [r["prompt"][0]["content"] for r in rows]
+    assert names(rl.prompt_rows(found)) == ["t"] and names(rl.prompt_rows(found, ("memory", "web_search"))) == ["m", "w"]
+    rows = rl.mixed_rows(list(range(90)), ["m", "w"], 0.1)
+    assert len(rows) == 100 and rows.count("m") == rows.count("w") == 5
+    assert len(rl.mixed_rows(list(range(10)), ["m"] * 50, 0.1)) == 60      # already over its share: once each

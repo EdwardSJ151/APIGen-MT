@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 CHARS_PER_TOKEN = 3.28      # measured on 300 random rows with the Qwen3.5 tokenizer and v1_sft rendering (2026-12-24)
 SPLITS = ("unsolvable", "random", "families")
+HELDOUT_ENVS = ("n122_sms77", "a016_duffel", "a003_smartcar")      # never trained on: their rows are left out even if the bundle has them
 
 
 def conversation(row_id):
@@ -68,16 +69,20 @@ def main():
     parser.add_argument("--other-budget", type=float, default=float("inf"), help="estimated tokens of the other conversations per SFT side (tests)")
     parser.add_argument("--min-scored", type=float, default=0.95, help="share of slices that must have pass rates")
     parser.add_argument("--seed", default="sft-splits-v1")
+    parser.add_argument("--heldout-envs", nargs="+", default=list(HELDOUT_ENVS))
     parser.add_argument("--out", required=True)
     options = parser.parse_args()
 
-    meta, chars = {}, collections.Counter()
+    meta, chars, heldout_rows = {}, collections.Counter(), 0
     slice_ids = collections.defaultdict(list)
     with open(options.rows) as f:
         for line in f:
             row = json.loads(line)
             c = conversation(row["id"])
             tags = row["tags"]
+            if tags["envs"][0] in options.heldout_envs:
+                heldout_rows += 1
+                continue
             meta.setdefault(c, {"family": tags["family"], "env": tags["envs"][0], "arm": tags.get("arm", "-")})
             chars[c] += sum(len(m.get("content") or "") + len(json.dumps(m.get("tool_calls") or "")) for m in row["messages"]) + len(json.dumps(row["tools"]))
     with open(options.slices) as f:
@@ -85,6 +90,8 @@ def main():
             sid = line[8:line.index('"', 8)]      # {"id": "<id>", ... : the id without parsing the whole prompt
             slice_ids[conversation(sid)].append(sid)
     train = set(slice_ids)
+    if heldout_rows:
+        print(f"{heldout_rows} rows of the held-out envs {options.heldout_envs} left out", file=sys.stderr)
     extra = sorted(c for c in meta if c not in train)      # memory, web search, single-turn, abstention, Mem0: SFT on every side
     missing = train - set(meta)
     if missing:
@@ -137,7 +144,7 @@ def main():
         rows = 0
         with open(options.rows) as source, open(folder / "sft_rows.jsonl", "w") as target:
             for line in source:
-                if conversation(line[8:line.index('"', 8)]) in chosen:
+                if conversation(line[8:line.index('"', 8)]) in chosen:      # held-out envs never reach `chosen`: their rows were skipped above
                     target.write(line)
                     rows += 1
         (folder / "grpo_conversations.txt").write_text("".join(c + "\n" for c in sorted(grpo)))

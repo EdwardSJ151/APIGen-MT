@@ -16,6 +16,7 @@ import asyncio
 import json
 import functools
 import logging
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -29,13 +30,13 @@ from trl.trainer.async_grpo_trainer import AsyncRolloutLoop, Rollout
 if __package__:
     from .v1_cli import load_stage
     from .v1_envs import load_config, multistep_root
-    from .v1_rl import blueprints_of, play, prompt_rows, slice_reward
+    from .v1_rl import blueprints_of, mixed_rows, play, prompt_rows, slice_reward
     from .v1_sft import prepared
     from .v1_train import LORA_TARGETS
 else:
     from v1_cli import load_stage
     from v1_envs import load_config, multistep_root
-    from v1_rl import blueprints_of, play, prompt_rows, slice_reward
+    from v1_rl import blueprints_of, mixed_rows, play, prompt_rows, slice_reward
     from v1_sft import prepared
     from v1_train import LORA_TARGETS
 
@@ -180,10 +181,43 @@ class V1SliceTrainer(KLAnchor, AsyncGRPOTrainer):
     loop_cls = V1SliceLoop
 
 
+class V1MixedLoop(V1SliceLoop, V1RolloutLoop):
+    """Slices and played tasks (memory, web search) in one run, each with its own reward: a slice's reply is matched to the reference message, a task is
+    played to its end and scored by its verdict (was the fact stored, is the answer right). GRPO compares the answers to one prompt with each other
+    only, so the two scales never meet (Agent-World mixes two reward types the same way).
+
+    The loss is a mean over tokens, and a played task writes 10 to 20 times the tokens of a slice's reply; left alone, a fifth of the prompts would
+    give most of the gradient. The advantages of a played group are scaled down by `reply_tokens` / its mean length, so a prompt weighs about
+    the same whichever kind it is (the per-answer mean of the original GRPO objective)."""
+
+    def __init__(self, *, reply_tokens=160, **loop_kwargs):
+        super().__init__(**loop_kwargs)
+        self._reply_tokens = reply_tokens
+
+    async def generate_one(self, prompt, tools, group_id=0):
+        kind = V1SliceLoop if prompt[0]["content"] in self._slices else V1RolloutLoop
+        return await kind.generate_one(self, prompt, tools, group_id)
+
+    def compute_advantages(self, group):
+        advantages, name = super().compute_advantages(group), group.prompts[0][0]["content"]
+        if name in self._slices:
+            return advantages
+        family, rewards = self._blueprints[name]["family"], [r for r in group.rewards if not np.isnan(r)]
+        self._rates[f"v1/{family}_reward"][0] += float(sum(rewards))
+        self._rates[f"v1/{family}_reward"][1] += len(rewards)
+        length = np.mean([len(ids) for ids in group.completions_ids])
+        return advantages * min(1.0, self._reply_tokens / max(length, 1.0))
+
+
+class V1MixedTrainer(KLAnchor, AsyncGRPOTrainer):
+    loop_cls = V1MixedLoop
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--episodes", nargs="+", help="episodes.jsonl files of accepted runs (the blueprints to play)")
-    parser.add_argument("--slices", help="slice file (scripts/rl_slices.py): slice-level GRPO instead of whole episodes")
+    parser.add_argument("--slices", help="slice file (scripts/rl_slices.py): slice-level GRPO instead of whole episodes; with --episodes too, a mixed run")
+    parser.add_argument("--played-share", type=float, default=0.2, help="mixed run: share of the prompts that are played tasks (memory, web search)")
     parser.add_argument("--grad-accum", type=int, default=1, help="micro-batches per optimizer step; raise it so a step holds several groups")
     parser.add_argument("--model", required=True, help="the base model or an SFT checkpoint saved with the checkpoint's own layout")
     parser.add_argument("--out", required=True)
@@ -197,20 +231,29 @@ def main(argv=None):
     parser.add_argument("--steps", type=int, default=-1)
     parser.add_argument("--rank", type=int, default=32)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--resume", help="a checkpoint folder of the same run to go on from, up to --steps: weights, prompt position and, if kept, the optimizer")
     parser.add_argument("--text-reward", choices=["strict", "original"], default="strict",
                         help="slices: how a reply without calls is scored when the reference has none; original = S-GRPO 1 (full credit for any such reply)")
     parser.add_argument("--penalise", action="store_true", help="subtract v1_rl.call_penalty (extra and repeated calls) from the reward")
     parser.add_argument("--save-steps", type=int, default=25, help="checkpoint interval; the last checkpoint is often not the best, so evaluate several")
-    parser.add_argument("--keep-solved", action="store_true", help="keep sampling prompts whose whole group scored 1.0 (default: retire them)")
+    parser.add_argument("--keep-solved", action="store_true", default=os.environ.get("KEEP_SOLVED") == "1",
+                        help="keep sampling prompts whose whole group scored 1.0 (default: retire them); KEEP_SOLVED=1 sets it, for the unfiltered reference runs")
     parser.add_argument("--kl", type=float, default=0.0, help="weight of KL(policy || base model) added to the loss (LoRA only: the base is the adapter switched off); 0 = none, as before")
     parser.add_argument("--dtype", choices=["bfloat16", "float32"], help="weights of the trainer; default bfloat16 for LoRA (the adapter itself is float32), float32 for full fine-tuning")
     options = parser.parse_args(argv)
     from datasets import Dataset
     from peft import LoraConfig
 
+    if not options.slices and not options.episodes:
+        parser.error("give --slices, --episodes, or both")
     if options.slices:
         with open(options.slices) as f:
             rows = [{"prompt": [{"role": "user", "content": json.loads(line)["id"]}]} for line in f]
+        if options.episodes:
+            played = [{"prompt": row["prompt"]} for row in prompt_rows(blueprints_of(options.episodes), ("memory", "web_search"))]
+            slices = len(rows)
+            rows = mixed_rows(rows, played, options.played_share)
+            print(f"mixed run: {slices} slices + {len(played)} played tasks, repeated to {len(rows) - slices} rows ({1 - slices / len(rows):.0%})", flush=True)
     else:
         rows = prompt_rows(blueprints_of(options.episodes))
     config = AsyncGRPOConfig(
@@ -218,14 +261,16 @@ def main(argv=None):
         max_completion_length=options.completion_tokens, token_budget=options.token_budget, chat_template_kwargs={"enable_thinking": False},
         vllm_server_base_url=options.server, temperature=1.0, epsilon_high=0.28, max_steps=options.steps, gradient_accumulation_steps=options.grad_accum, dtype=options.dtype or ("bfloat16" if options.mode == "lora" else "float32"), bf16=True, gradient_checkpointing=True,
         gradient_checkpointing_kwargs={"use_reentrant": False}, save_strategy="steps", save_steps=options.save_steps, report_to=[], seed=options.seed)
-    trainer_cls = V1SliceTrainer if options.slices else V1AsyncGRPOTrainer
+    trainer_cls = V1MixedTrainer if options.slices and options.episodes else V1SliceTrainer if options.slices else V1AsyncGRPOTrainer
     if options.kl and options.mode != "lora":
         parser.error("--kl needs --mode lora (the base model is the LoRA adapter switched off)")
     trainer_cls.kl_beta = options.kl
-    trainer_cls._rollout_loop_kwargs = ({"slices": str(Path(options.slices).resolve()), "text_reward": options.text_reward} if options.slices else {"episodes": [str(Path(p).resolve()) for p in options.episodes], "max_context_chars": 3 * options.token_budget, "token_limit": options.token_budget, "penalise": options.penalise}) | {"retire_solved": not options.keep_solved}
+    slice_kwargs = {"slices": str(Path(options.slices).resolve()), "text_reward": options.text_reward} if options.slices else {}
+    play_kwargs = {"episodes": [str(Path(p).resolve()) for p in options.episodes], "max_context_chars": 3 * options.token_budget, "token_limit": options.token_budget, "penalise": options.penalise} if options.episodes else {}
+    trainer_cls._rollout_loop_kwargs = slice_kwargs | play_kwargs | {"retire_solved": not options.keep_solved}
     peft = LoraConfig(r=options.rank, lora_alpha=2 * options.rank, target_modules=LORA_TARGETS, task_type="CAUSAL_LM") if options.mode == "lora" else None
     trainer = trainer_cls(model=options.model, args=config, train_dataset=Dataset.from_list(rows).shuffle(seed=options.seed), peft_config=peft)
-    trainer.train()
+    trainer.train(resume_from_checkpoint=options.resume)
     trainer.save_model(options.out)
 
 
