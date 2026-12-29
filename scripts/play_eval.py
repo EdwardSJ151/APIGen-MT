@@ -8,6 +8,7 @@ import argparse
 import json
 import random
 import sys
+import threading
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -30,6 +31,7 @@ def main():
     parser.add_argument("--workers", type=int, default=24)
     parser.add_argument("--max-context-chars", type=int, default=40000)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--episodes", help="also write each played conversation (messages, verdict) to this JSON-lines file")
     options = parser.parse_args()
     config = load_config()
     root, probes = multistep_root(config), v1_cli.load_stage(config, "probe")
@@ -40,8 +42,13 @@ def main():
 
     def chat(messages, tools=None, **_):
         reply = client.chat.completions.create(model=options.model, messages=messages, tools=tools or None, max_tokens=4096, temperature=0.7,
-                                               top_p=0.8, extra_body={"top_k": 20}).choices[0].message.model_dump()
+                                               top_p=0.8, extra_body={"top_k": 20, "chat_template_kwargs": {"enable_thinking": False}}
+                                               ).choices[0].message.model_dump()      # thinking off, as in training and BFCL scoring
         return {"content": reply.get("content") or "", "tool_calls": reply.get("tool_calls") or []}
+
+    lock = threading.Lock()
+    if options.episodes:
+        Path(options.episodes).write_text("")
 
     def one(bp):
         try:
@@ -49,6 +56,9 @@ def main():
         except Exception as error:
             return {"id": bp["id"], "env": bp["envs"][0]["env_id"], "error": type(error).__name__}
         errors = Counter(t["error"] for t in episode["turns"] if t["error"])
+        if options.episodes:
+            with lock, open(options.episodes, "a") as out:
+                out.write(json.dumps({"id": bp["id"], "env": bp["envs"][0]["env_id"], "reward": reward, "verdict": verdict, "episode": episode}, default=str) + "\n")
         return {"id": bp["id"], "env": bp["envs"][0]["env_id"], "reward": reward, "solved": verdict["ok"], "turn_errors": dict(errors)}
 
     with ThreadPoolExecutor(options.workers) as pool:
