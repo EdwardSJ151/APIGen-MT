@@ -13,6 +13,7 @@ import argparse
 import os
 import copy
 import hashlib
+import importlib
 import json
 import re
 import time
@@ -594,13 +595,14 @@ class Probe:
                 ran += 1
         moved = changed_rows(before, env.state_snapshot())
         tables = Counter(f"{t}:{c}" for t, _, c in moved)
-        volatile = sorted({row_kind(t, k) for t, k, c in moved if t != "meta" and c in ("added", "removed")})
+        declared = set(getattr(importlib.import_module(f"envs.{self.env_id}.env"), "VOLATILE_KINDS", ()) or ())   # bookkeeping kinds the env says its reads write
+        volatile = sorted({row_kind(t, k) for t, k, c in moved if t != "meta" and c in ("added", "removed")} | declared)
         mutating = sorted(n for n in self.tools if self.tools[n].cls == "read" and (self.stats[n].get("wrote") or 0) > 0)
         return {"sequential_reads_run": ran, "rows_changed_by_reads": len([m for m in moved if m[0] != "meta"]),
                 "meta_changed": [m[1] for m in moved if m[0] == "meta"], "tables": dict(tables),
                 "clock_advances": any(m[0] == "meta" and m[1] in ("now", "clock") for m in moved),
                 "read_tools_that_wrote": mutating, "volatile_kinds": volatile,
-                "drifting": bool([m for m in moved if m[0] != "meta"]) or bool(mutating)}
+                "drifting": bool([m for m in moved if m[0] != "meta"]) or bool(mutating) or bool(declared)}
 
     def measure_fixture(self, fixture):
         env = load_env(self.root, self.env_id, fixture, self.settings["seed"])

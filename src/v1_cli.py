@@ -64,13 +64,18 @@ def load_stage(config, name):
     the working folder runs/v1, and the committed `envs/<env>/deps/` of the env repo, which is what a fresh clone has."""
     artifacts = RUNS / "artifacts" / "v1"
     files = {"probe": "probe.json", "conglomerates": "conglomerates.json", "deps": "deps.json"}.get(name)
-    if files and (artifacts / "MANIFEST.json").exists():
-        return {e: json.loads((artifacts / e / files).read_text()) for e in config["envs"] if (artifacts / e / files).exists()}
     folder = RUNS / config["runs_dir"] / name
-    if folder.is_dir() and any(folder.glob("*.json")):
-        return {p.stem: json.loads(p.read_text()) for p in sorted(folder.glob("*.json"))}
+    working = {p.stem: p for p in sorted(folder.glob("*.json"))} if folder.is_dir() else {}
+    if files and (artifacts / "MANIFEST.json").exists():
+        found = {e: artifacts / e / files for e in config["envs"] if (artifacts / e / files).exists()}
+    else:
+        found = dict(working)
+    # An env added after the export or the working folder were made (e085) falls back to the next source, env by env: without its probe record,
+    # its clocks and logs would count as state changes.
     deps = multistep_root(config) / "envs"
-    return {e: json.loads((deps / e / "deps" / DEPS_FILES[name]).read_text()) for e in config["envs"] if (deps / e / "deps" / DEPS_FILES[name]).exists()}
+    found |= {e: working[e] for e in config["envs"] if e not in found and e in working}
+    found |= {e: deps / e / "deps" / DEPS_FILES[name] for e in config["envs"] if e not in found and (deps / e / "deps" / DEPS_FILES[name]).exists()}
+    return {e: json.loads(p.read_text()) for e, p in found.items()}
 
 
 def seed_of(*parts):

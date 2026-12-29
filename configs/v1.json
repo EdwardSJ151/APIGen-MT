@@ -124,6 +124,11 @@
    "flows": null,
    "group": "bfcl"
   },
+  "e085_inboxroute_com": {
+   "role": "mailing_lists",
+   "flows": "e085_flows",
+   "group": "bfcl"
+  },
   "n122_sms77": {
    "role": "messaging_sms",
    "flows": null,
